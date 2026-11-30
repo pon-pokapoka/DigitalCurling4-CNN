@@ -195,24 +195,10 @@ TEST(PixelToShot, RotationsShareVelocityAndAngle) {
 // Policy filters
 // ---------------------------------------------------------------------------
 
-TEST(CreateFilterFlat, MirrorSymmetricBetweenRotations) {
-    auto filt = createFilter();
-    int allowed[2] = {0, 0};
-    for (int v = 0; v < config::policy_weight; ++v) {
-        for (int c = 0; c < config::policy_width; ++c) {
-            EXPECT_EQ(filt[Id3d1d(0, v, c)], filt[Id3d1d(1, v, config::policy_width - 1 - c)])
-                << "row " << v << " col " << c;
-            allowed[0] += filt[Id3d1d(0, v, c)];
-            allowed[1] += filt[Id3d1d(1, v, c)];
-        }
-    }
-    EXPECT_GT(allowed[0], 0);
-    EXPECT_GT(allowed[1], 0);
-}
-
 // The legal shots the old filter dumps showed: rotation 0 (angular velocity +1)
 // aims at columns 18 and up, rotation 1 (-1) at columns below 14, and the fast
-// rows (above 10, takeout speeds) allow every column for both.
+// rows (above 10, takeout speeds) allow every column for both. The two
+// rotations mirror each other (column c <-> policy_width - 1 - c).
 TEST(CreateFilterFlat, ExactLegalPattern) {
     auto filt = createFilter();
     int allowed = 0;

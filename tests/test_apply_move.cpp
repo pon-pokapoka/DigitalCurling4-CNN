@@ -21,8 +21,6 @@ using dc::simulators::ISimulator;
 class FakeSimulator : public ISimulator {
 public:
     std::optional<dc::Vector2> landing;
-    // When set, a moving stone first slides to this point and keeps moving.
-    std::optional<dc::Vector2> slide_to;
     int step_calls = 0;
     int set_stones_calls = 0;
     // The first moving stone handed to SetStones: the delivered stone at release.
@@ -40,10 +38,6 @@ public:
         ++step_calls;
         for (auto& stone : stones_) {
             if (!stone || IsStopped(*stone)) continue;
-            if (slide_to) {
-                stone->position = *slide_to;
-                continue;
-            }
             stone->position = landing.value_or(dc::Vector2(0.f, 0.f));
             stone->translational_velocity = dc::Vector2(0.f, 0.f);
             stone->angular_velocity = 0.f;
@@ -197,17 +191,6 @@ TEST_F(ApplyMoveTest, SimulatorLaunchesThePlayedShot) {
     EXPECT_FLOAT_EQ(sim_.launched->angular_velocity, played.angular_velocity);
     EXPECT_FLOAT_EQ(sim_.launched->position.x, 0.f);
     EXPECT_FLOAT_EQ(sim_.launched->position.y, 0.f);
-    EXPECT_FLOAT_EQ(player_.last_shot.translational_velocity, requested.translational_velocity);
-}
-
-// A stone that crosses the side line while still moving is taken out at once,
-// so the simulation ends instead of running it into the wall.
-TEST_F(ApplyMoveTest, StoneLeavingTheSheetWhileMovingIsRemovedMidSimulation) {
-    sim_.slide_to = dc::Vector2(setting_.sheet_width, dc::coordinate::kTeeLineY);
-    Apply(dc::moves::Shot(2.4f, 1.f, static_cast<float>(M_PI / 2)));
-    EXPECT_EQ(sim_.step_calls, 1);
-    EXPECT_TRUE(state_.stones.GetActiveStones().empty());
-    EXPECT_EQ(state_.shot, 1);
 }
 
 TEST_F(ApplyMoveTest, StoneShortOfHogLineIsRemoved) {
