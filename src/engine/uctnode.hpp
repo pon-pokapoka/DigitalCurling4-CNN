@@ -25,9 +25,6 @@ class UctNode
     public:
         UctNode();
         void    CreateChild(std::pair<int, int>);
-        // void    expandChild(int);
-        // void    resetAsRoot();
-        // void    removeChild(Ptr);
 
         UctNode* GetChild(std::pair<int, int>);
         UctNode* GetParent();
@@ -36,7 +33,6 @@ class UctNode
         dc::GameState const& GetGameState() const;
         void SetPolicy(torch::Tensor);
         void SetFilter(std::array<std::array<std::array<bool, policy_width>, policy_weight>, policy_rotation>);
-        // void SetValue(float);
 
         torch::Tensor GetFilter();
 

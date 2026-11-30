@@ -13,6 +13,8 @@
 #include "apply_move.hpp"
 #include "utility.hpp"
 #include "worker_thread.hpp"
+#include "engine_options.hpp"
+#include "search_record.hpp"
 
 namespace dc = digitalcurling;
 
@@ -23,7 +25,7 @@ namespace digitalcurling::client {
 class Skip
 {
     public:
-        Skip();
+        explicit Skip(EngineOptions options = {});
 
         void OnInit(
             dc::Team const,
@@ -35,7 +37,6 @@ class Skip
         );
 
         float search(UctNode*, int);
-        void searchById(UctNode*, int, std::pair<int, int>);
 
         void updateNodes();
         void updateParent(UctNode*, float);
@@ -54,7 +55,6 @@ class Skip
         dc::GameSetting game_setting_;
         std::array<std::unique_ptr<dc::simulators::ISimulator>, nLoop> simulators_;
         std::unique_ptr<simulators::ISimulator> simulator_;
-        std::unique_ptr<dc::simulators::ISimulatorStorage> simulator_storage_;
         std::array<std::unique_ptr<dc::players::IPlayer>, 4> players_;
         std::vector<std::array<std::unique_ptr<dc::players::IPlayer>, 4>> players_pool_;
         std::chrono::milliseconds limit_;
@@ -64,7 +64,6 @@ class Skip
         torch::ScalarType dtype_;
 
         std::vector<UctNode*> queue_evaluate_;
-        std::vector<int> queue_simulate_;
 
         std::array<UctNode*, nLoop> queue_create_child_;
         std::array<std::pair<int, int>, nLoop> queue_create_child_index_;
@@ -78,22 +77,22 @@ class Skip
 
         int kShotPerEnd_;
 
+        EngineOptions options_;
+        std::unique_ptr<SearchRecorder> recorder_; // set when options_.record_dir is
+
+        // Per descent k: the root shot it took and whether forced exploration
+        // chose it, so forced visits can be counted apart for the records.
+        std::array<int, nLoop> root_action_;
+        std::array<bool, nLoop> root_explored_;
+        std::vector<int> root_explore_visits_; // per action, this search
+
+        // Verbose summary and the record of the search that chose `action`.
+        void ReportSearch(UctNode& root, float root_value, int action,
+                          int evaluations, long long msec);
+
         // Evaluates the search's batches. Declared last, so it is joined before
         // the model and the other members it uses are destroyed.
         WorkerThread eval_worker_;
-
-// torch::jit::script::Module module; // モデル
-
-// // シミュレーション用変数
-// dc::GameSetting g_game_setting;
-// std::unique_ptr<dc::ISimulator> g_simulator;
-// std::array<std::unique_ptr<dc::ISimulator>, nLoop> g_simulators;
-// std::array<std::unique_ptr<dc::IPlayer>, 4> g_players;
-
-// std::chrono::duration<double> limit; // 考慮時間制限
-
-
-
 
 };
 

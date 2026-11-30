@@ -230,7 +230,6 @@ GameState ApplyMove(
         AddNs(g_apply_move_profile.total_ns, total_begin, std::chrono::steady_clock::now());
         return game_state;
     }
-    // std::cout << "In Game,    ";
 
     // Handle Concede
     if (std::holds_alternative<Concede>(move)) {
@@ -238,26 +237,15 @@ GameState ApplyMove(
         AddNs(g_apply_move_profile.total_ns, total_begin, std::chrono::steady_clock::now());
         return game_state;
     }
-    // std::cout << "Not Concede, " << std::endl;
 
     Team deliver_team = game_state.GetNextTeam();
     std::uint8_t shot_in_end = game_state.shot;
     StoneCoordinate before_stones = game_state.stones;
 
-    // std::cout << "Deliver team: " << ((deliver_team == Team::k0) ? "Team 0" : "Team 1") << ", Shot in end: " << static_cast<int>(shot_in_end) << std::endl;
-
     const Shot& requested_shot = std::get<Shot>(move);
     auto play_begin = std::chrono::steady_clock::now();
     Shot const played_shot = player.Play(requested_shot);
     AddNs(g_apply_move_profile.play_ns, play_begin, std::chrono::steady_clock::now());
-
-    // std::cout << "Requested shot: translational_velocity=" << requested_shot.translational_velocity
-    //           << ", angular_velocity=" << requested_shot.angular_velocity
-    //           << ", release_angle=" << requested_shot.release_angle << std::endl;
-    // std::cout << "Played shot: translational_velocity=" << played_shot.translational_velocity
-    //           << ", angular_velocity=" << played_shot.angular_velocity
-    //           << ", release_angle=" << played_shot.release_angle << std::endl;
-
 
     auto to_sim_begin = std::chrono::steady_clock::now();
     ISimulator::AllStones all_stones = ConvertToSimulatorStones(before_stones);
@@ -280,14 +268,6 @@ GameState ApplyMove(
         auto set_begin2 = std::chrono::steady_clock::now();
         simulator.SetStones(all_stones);
         AddNs(g_apply_move_profile.set_stones_ns, set_begin2, std::chrono::steady_clock::now());
-        // std::cout << "Set stone index " << static_cast<int>(stone_idx) << " for team " << ((deliver_team == Team::k0) ? "0" : "1") << " in simulator." << std::endl;
-    } else {
-        // std::cout << "Error: Stone index " << static_cast<int>(stone_idx) << " for team " << ((deliver_team == Team::k0) ? "0" : "1") << " is already in play." << std::endl;
-    }
-    for (auto& stone : all_stones) {
-        if (stone.has_value()) {
-            // std::cout << "Initial stone at (" << stone->position.x << ", " << stone->position.y << ") with velocity (" << stone->translational_velocity.x << ", " << stone->translational_velocity.y << ") and angular velocity " << stone->angular_velocity << std::endl;
-        }
     }
 
     // Simulate until all stones stop.
@@ -305,20 +285,11 @@ GameState ApplyMove(
             if (stone.has_value() && !IsValidMovingStone(stone.value(), game_setting.sheet_width)) {
                 stone = std::nullopt;
                 stone_removed = true;
-                // std::cout << "A stone at (" << stone->position.x << ", " << stone->position.y << ") with velocity (" << stone->translational_velocity.x << ", " << stone->translational_velocity.y << ") left the sheet and is removed from simulation at " << local_step_calls << "th step" << std::endl;
             }
         }
 
         if (stone_removed) {
             simulator.SetStones(stepped_stones);
-        }
-
-        if (local_step_calls % 10 == 0) {
-            for (auto& stone : stepped_stones) {
-                if (stone.has_value()) {
-                    // std::cout << "Stone at (" << stone->position.x << ", " << stone->position.y << ") with velocity (" << stone->translational_velocity.x << ", " << stone->translational_velocity.y << ") and angular velocity " << stone->angular_velocity << std::endl;
-                }
-            }
         }
     }
     while (!simulator.AreAllStonesStopped());
@@ -330,7 +301,6 @@ GameState ApplyMove(
         ISimulator::AllStones stones = simulator.GetStones();
         bool stone_removed = false;
         for (auto & stone : stones) {
-            // std::cout << "Checking stone at (" << stone->position.x << ", " << stone->position.y << ")" << std::endl;
             if (stone && !IsValidStone(stone.value(), game_setting.sheet_width)) {
                 stone = std::nullopt;
                 stone_removed = true;
@@ -361,18 +331,6 @@ GameState ApplyMove(
 
     AddNs(g_apply_move_profile.validate_update_ns, validate_begin, std::chrono::steady_clock::now());
     AddNs(g_apply_move_profile.total_ns, total_begin, std::chrono::steady_clock::now());
-
-    deliver_team = game_state.GetNextTeam();
-    shot_in_end = game_state.shot;
-    before_stones = game_state.stones;
-
-    // std::cout << "Deliver team: " << ((deliver_team == Team::k0) ? "Team 0" : "Team 1") << ", Shot in end: " << static_cast<int>(shot_in_end) << std::endl;
-
-    for (auto& stone : game_state.stones.GetAllStones()) {
-        if (stone.has_value()) {
-            // std::cout << "Final stone at (" << stone->position.x << ", " << stone->position.y << ")" << std::endl;
-        }
-    }
 
     return game_state;
 }

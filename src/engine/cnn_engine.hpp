@@ -13,10 +13,10 @@
 namespace digitalcurling::client {
 
 class CNNEngine :
-    public IStandardThinkingEngine //, public IMixedThinkingEngine , public IMixedDoublesThinkingEngine
+    public IStandardThinkingEngine
 {
 public:
-    CNNEngine();
+    explicit CNNEngine(EngineOptions options = {});
 
     virtual inline std::string GetName() const override {
         return "cnn";
@@ -34,7 +34,6 @@ public:
         std::vector<std::pair<digitalcurling::GameState, std::optional<moves::Shot>>> states
     ) override;
     virtual void OnNextEnd(GameState const& game_state) override;
-    // PositionedStoneOptions OnDecidePositionedStone(GameState const& game_state) override;
 
     virtual moves::Move OnMyTurn(
         std::unique_ptr<players::IPlayerFactory> const& player_factory,
@@ -57,7 +56,6 @@ private:
     std::unique_ptr<simulators::ISimulator> simulator_;
     std::unique_ptr<simulators::ISimulatorFactory> simulator_factory_;
     std::vector<std::unique_ptr<players::IPlayerFactory>> players_;
-    // std::unique_ptr<simulators::InvertiblePluginSimulator> simulator_;
 
     size_t kShotPerEnd;
 };

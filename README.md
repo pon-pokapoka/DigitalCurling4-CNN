@@ -108,10 +108,34 @@ docker run --rm --gpus all \
 | `--plugin-dir` | | Directory to load plugins from. | `./plugins` |
 | | `DC_CLIENT_THREADS` | Number of search threads. | all CPUs of the host |
 | | `DC_TEAM_NAME_FULL` | `1`: add the build ID and the model and win table hashes to the team name sent to the server. For internal servers. | unset (short name) |
+| `--verbose` | `DC_VERBOSE` | After each search, print the ten most-visited shots with their visits, mean values and priors. | off |
+| `--perf-log` | `DC_PERF_LOG` | Print the search loop's timings every batch. For profiling: it prints many lines per shot. | off |
+| `--record-dir` | `DC_RECORD_DIR` | Write a record of each search to this directory, for training (see [Search records](#search-records)). | unset (no records) |
 
 `--host` and `--id` are required to start the client. Every option can also be set with its environment
 variable; when both are given, the argument wins. A password passed in `DC_AUTH_PW` doesn't appear in the
-process's arguments.
+process's arguments. Flags read `1` or `true` from their variable, e.g. `DC_VERBOSE=1`.
+
+#### Search records
+With `--record-dir`, the client appends one JSON line per searched shot to `<dir>/<match ID>-team<0|1>.jsonl`.
+The file is written on its own thread, so it doesn't delay the shot. In a container with a read-only root
+filesystem, point it at a mounted volume. Each line holds:
+
+| Field | Meaning |
+|---|---|
+| `version` | Record format version, now 1. |
+| `match_id`, `team`, `build_id` | The match, the searching team and the client build. Join with the server's records on `match_id` for the game result. |
+| `model`, `win_table` | File name and SHA-256 of the model and win table used. |
+| `state` | The position searched, as the server's `GameState` JSON (end, shot, hammer, stones, scores, ...). |
+| `root_value` | The network's value of the position. |
+| `search_value` | The visit-weighted mean value of the root's shots. |
+| `actions` | Parallel arrays over the visited shots, most visited first: `action` (index into the policy grid), `visits`, `explore_visits`, `mean_value` and `prior`. |
+| `chosen_action`, `shot` | The shot played, as a policy index and as the `Shot` sent. |
+| `evaluations`, `time_ms` | Positions evaluated by the network, and the search time. |
+
+Every value is the searching team's win probability. `visits` includes the forced exploration at the root,
+which spreads visits over all legal shots; `explore_visits` is that part, so use `visits - explore_visits`
+as the policy target.
 
 ## Building from source
 

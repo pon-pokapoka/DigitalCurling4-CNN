@@ -10,6 +10,7 @@
 #include "digitalcurling/client/client_base.hpp"
 #include "digitalcurling/client/i_thinking_engine.hpp"
 #include "build_id.hpp"
+#include "engine/engine_options.hpp"
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
     #include <digitalcurling/plugins/plugin_manager.hpp>
@@ -18,7 +19,7 @@
 using namespace digitalcurling::client;
 
 std::unique_ptr<IFactoryCreator> CreateFactoryCreator();
-std::unique_ptr<IThinkingEngine> CreateThinkingEngine();
+std::unique_ptr<IThinkingEngine> CreateThinkingEngine(EngineOptions options);
 ClientConnectSetting::Callback GetCallback();
 
 // --- Main function ---
@@ -54,6 +55,17 @@ int main(int argc, char const* argv[])
     app.add_option("--auth-id", auth_id, "The authentication ID")->default_str("user")->force_callback()->envname("DC_AUTH_ID");
     app.add_option("--auth-pw", auth_pw, "The authentication password")->default_str("password")->force_callback()->envname("DC_AUTH_PW");
 
+    // Diagnostics, off by default. A flag's variable takes 1 or true.
+    EngineOptions engine_options;
+    std::string record_dir;
+    app.add_flag("--verbose", engine_options.verbose,
+        "Print the most-visited shots of each search, with their visits, values and priors")->envname("DC_VERBOSE");
+    app.add_flag("--perf-log", engine_options.perf_log,
+        "Print the search loop's timings every batch (for profiling)")->envname("DC_PERF_LOG");
+    app.add_option("--record-dir", record_dir,
+        "Write each search's root visit counts and values to this directory, one JSON Lines file per match and team")
+        ->envname("DC_RECORD_DIR");
+
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
     std::string plugin_dir;
     app.add_option("--plugin-dir", plugin_dir, "The directory to load plugins from")->check(CLI::ExistingDirectory);
@@ -78,6 +90,10 @@ int main(int argc, char const* argv[])
             return 1;
         }
     }
+
+    engine_options.record_dir = record_dir;
+    engine_options.match_id = id;
+    engine_options.build_id = DIGITALCURLING_CLIENT_BUILD_ID;
 
     std::cout << "\n" << app_text << "\n" << std::endl;
     if (is_debug) {
@@ -146,7 +162,7 @@ int main(int argc, char const* argv[])
     try {
         std::cout << "Creating client ... ";
         std::unique_ptr<IFactoryCreator> factory_creator = CreateFactoryCreator();
-        std::unique_ptr<IThinkingEngine> engine = CreateThinkingEngine();
+        std::unique_ptr<IThinkingEngine> engine = CreateThinkingEngine(std::move(engine_options));
         client = ClientFactory::CreateClient(host, id, std::move(engine), std::move(factory_creator));
         std::cout << "OK" << std::endl;
 

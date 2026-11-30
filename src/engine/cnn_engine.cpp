@@ -12,12 +12,10 @@
 namespace digitalcurling::client {
 
 // --- CNNEngine ---
-CNNEngine::CNNEngine()
-    : IStandardThinkingEngine()//,
-        // IMixedThinkingEngine(),
-        // IMixedDoublesThinkingEngine()
+CNNEngine::CNNEngine(EngineOptions options)
+    : IStandardThinkingEngine()
 {
-    skip_ = std::make_unique<Skip>();
+    skip_ = std::make_unique<Skip>(std::move(options));
 }
 
 
@@ -27,15 +25,6 @@ std::vector<std::uint8_t> CNNEngine::OnInit(
     std::unique_ptr<simulators::ISimulatorFactory> simulator,
     std::vector<std::unique_ptr<players::IPlayerFactory>> const& players
 ) {
-    // auto sim = simulator->CreateSimulator();
-    // auto inv_sim = dynamic_cast<simulators::InvertiblePluginSimulator*>(sim.get());
-    // if (inv_sim == nullptr) {
-    //     throw std::runtime_error("Simulator is not invertible simulator.");
-    // }
-
-    // sim.release();
-    // simulator_ = std::move(std::unique_ptr<simulators::InvertiblePluginSimulator>(inv_sim));
-
     game_rule_ = game_rule;
     game_setting_ = game_setting;
     // store simulator and players for later initialization of curling-cnn
@@ -62,8 +51,6 @@ void CNNEngine::OnGameStart(
     std::vector<std::pair<GameState, std::optional<moves::Shot>>> states
 ) {
     team_ = team;
-    // initialize curling-cnn Skip if available
-    // skip_ = std::make_unique<Skip>();
     std::array<size_t, 4> player_order{0,1,2,3};
     // A failure here propagates: without an initialised engine every turn would
     // be a fallback shot, so stopping with the error is better than playing on.
@@ -77,10 +64,6 @@ void CNNEngine::OnGameStart(
 void CNNEngine::OnNextEnd(GameState const& game_state) {
     // Nothing to do
 }
-
-// IMixedDoublesThinkingEngine::PositionedStoneOptions CNNEngine::OnDecidePositionedStone(GameState const& game_state) {
-//     return PositionedStoneOptions::kCenterHouse;
-// }
 
 moves::Move CNNEngine::OnMyTurn(
     std::unique_ptr<players::IPlayerFactory> const& player_factory,
