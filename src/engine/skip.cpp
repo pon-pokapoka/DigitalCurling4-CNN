@@ -30,6 +30,7 @@
 
 #include "readcsv.hpp"
 #include "search_policy.hpp"
+#include "backup.hpp"
 #include "model_identity.hpp"
 #include <sstream>
 
@@ -362,40 +363,17 @@ float Skip::search(UctNode* current_node, int k)
 }
 
 
-void Skip::updateParent(UctNode* node, float value)
-{
-    if (node->GetParent()) {
-        node->GetParent()->SetValue(value);
-        node->GetParent()->SetCount(1);
-
-
-        node->GetParent()->SetChildCountValue(node->GetIndices().first, 1, value, false);
-
-        updateParent(node->GetParent(), value);
-    }
-}
-
-
 void Skip::updateNodes()
 {
     for (auto& node: queue_evaluate_) {
-        float value = node->GetValue();
-        node->SetCount(1);
-        updateParent(node, value);
+        search_backup::BackupLeaf(node);
     }
 }
 
 
 void Skip::updateCount(UctNode* node, std::pair<int, int> indices, int count)
 {
-    node->SetCount(count);
-
-    bool const my_turn = node->GetGameState().GetNextTeam() == team_;
-    node->SetChildCountValue(indices.first, count, search_policy::VirtualLossValue(my_turn, count), true);
-
-    if (node->GetParent()) {
-        updateCount(node->GetParent(), node->GetIndices(), count);
-    }
+    search_backup::AddVirtualVisits(node, indices, count, team_);
 }
 
 
@@ -472,9 +450,6 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
         std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
     }
 
-
-
-
     auto outputs = module_.forward(model_input.inputs).toTuple();
     now = std::chrono::system_clock::now();
     if (options_.perf_log) {
@@ -487,58 +462,20 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
     auto policy = F::softmax(outputs->elements()[0].toTensor().to(torch::kFloat).reshape({size, policy_weight * policy_width * policy_rotation}), 1)
                       .to(torch::kCPU).contiguous();
 
-    std::vector<std::vector<float>> win_rate_array(size, std::vector<float>(kShotPerEnd_*2+1));
-
-
     torch::Tensor score_prob = F::softmax(outputs->elements()[1].toTensor().to(torch::kFloat), 1).to(torch::kCPU).contiguous();
     float const* score_prob_data = score_prob.data_ptr<float>();
     int const score_stride = static_cast<int>(score_prob.size(1));
     std::vector<float> win_prob(size, 0);
 
     for (auto n=0; n < size; ++n){
-        int next_end = 0;
-        if (game_states[n].end >= game_setting_.max_end) {
-            next_end = 10;
-        } else {
-            // The win table covers 10 ends: longer games start at its first column.
-            next_end = std::max(1, 10 - game_setting_.max_end + model_input.end[n] + 1);
-        }
-        if (game_states[n].shot % (kShotPerEnd_*2) == 0) {
-            if (game_states[n].IsGameOver()) {
-                win_prob[n] = team_ == game_states[n].game_result->winner;
-            } else {
-                int scorediff = model_input.score[n];
-                if (scorediff > 9) scorediff = 9;
-                else if (scorediff < -9) scorediff = -9;
-
-                if (team_ == game_states[n].hammer) 
-                win_prob[n] = win_table_[scorediff+9][next_end-1];
-                else win_prob[n] = 1 - win_table_[scorediff+9][next_end-1];
-            }
-        } else {
-            for (auto i=0; i < kShotPerEnd_*2+1; ++i){
-                int scorediff_after_end = model_input.score[n] + i - kShotPerEnd_;
-                if (scorediff_after_end > 9) scorediff_after_end = 9;
-                else if (scorediff_after_end < -9) scorediff_after_end = -9;
-
-                if (i > kShotPerEnd_) {
-                    win_rate_array[n][i] = 1 - win_table_[9-scorediff_after_end][next_end];
-                } else {
-                    win_rate_array[n][i] = win_table_[scorediff_after_end+9][next_end];
-                }
-            }
-
-            for (auto i=0; i < kShotPerEnd_*2+1; ++i) {
-                win_prob[n] += score_prob_data[n * score_stride + i] * win_rate_array[n][i];
-            }
-            if (team_ != game_states[n].hammer) win_prob[n] = 1 - win_prob[n];
-        }
+        win_prob[n] = search_backup::WinProbability(game_states[n], team_, model_input.score[n], model_input.end[n],
+                                                    score_prob_data + n * score_stride, kShotPerEnd_,
+                                                    game_setting_.max_end, win_table_);
     }
     now = std::chrono::system_clock::now();
     if (options_.perf_log) {
         std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
     }
-
 
     return std::make_pair(policy, win_prob);
 }

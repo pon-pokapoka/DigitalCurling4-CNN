@@ -210,6 +210,24 @@ TEST(CreateFilterFlat, MirrorSymmetricBetweenRotations) {
     EXPECT_GT(allowed[1], 0);
 }
 
+// The legal shots the old filter dumps showed: rotation 0 (angular velocity +1)
+// aims at columns 18 and up, rotation 1 (-1) at columns below 14, and the fast
+// rows (above 10, takeout speeds) allow every column for both.
+TEST(CreateFilterFlat, ExactLegalPattern) {
+    auto filt = createFilter();
+    int allowed = 0;
+    for (int v = 0; v < config::policy_weight; ++v) {
+        for (int c = 0; c < config::policy_width; ++c) {
+            bool const fast = v > 10;
+            EXPECT_EQ(filt[Id3d1d(0, v, c)], fast || c >= 18) << "rotation 0 row " << v << " col " << c;
+            EXPECT_EQ(filt[Id3d1d(1, v, c)], fast || c < 14) << "rotation 1 row " << v << " col " << c;
+            allowed += filt[Id3d1d(0, v, c)] + filt[Id3d1d(1, v, c)];
+        }
+    }
+    // 11 slow rows x 14 columns + 5 fast rows x 32 columns, for each rotation.
+    EXPECT_EQ(allowed, 2 * (11 * 14 + 5 * config::policy_width));
+}
+
 TEST(CreateFilterFromState, MirrorSymmetricAndNonEmpty) {
     dc::GameSetting setting;
     dc::GameState state(setting);

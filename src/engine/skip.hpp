@@ -39,7 +39,6 @@ class Skip
         float search(UctNode*, int);
 
         void updateNodes();
-        void updateParent(UctNode*, float);
 
         void updateCount(UctNode*, std::pair<int, int>, int);
 
