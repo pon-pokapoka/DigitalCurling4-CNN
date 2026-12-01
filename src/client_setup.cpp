@@ -17,8 +17,9 @@ using StateUpdateEventData = digitalcurling::client::StateUpdateEventData;
 std::unique_ptr<digitalcurling::client::IFactoryCreator> CreateFactoryCreator() {
     return std::make_unique<digitalcurling::plugins::PluginFactoryCreator>();
 }
-std::unique_ptr<digitalcurling::client::IThinkingEngine> CreateThinkingEngine() {
-    return std::make_unique<digitalcurling::client::CNNEngine>();
+std::unique_ptr<digitalcurling::client::IThinkingEngine> CreateThinkingEngine(
+    digitalcurling::client::EngineOptions options) {
+    return std::make_unique<digitalcurling::client::CNNEngine>(std::move(options));
 }
 digitalcurling::client::ClientConnectSetting::Callback GetCallback() {
     return digitalcurling::client::ClientConnectSetting::Callback {

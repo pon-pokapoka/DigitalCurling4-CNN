@@ -36,25 +36,6 @@ void UctNode::CreateChild(std::pair<int, int> indices) {
     child_nodes_.push_back(std::move(child));
 }
 
-// void UctNode::expandChild(int childData) {
-//     std::unique_ptr<UctNode> newChild = new UctNode(childData);
-//     addChild(newChild);
-// }
-
-// void UctNode::resetAsRoot() {
-    // if (parent_ != nullptr) {
-    //     parent_->removeChild(this);
-    //     parent_ = nullptr;
-    // }
-// }
-
-// void UctNode::removeChild(std::unique_ptr<UctNode> child) {
-//     auto it = std::find(child_nodes_.begin(), child_nodes_.end(), child);
-//     if (it != child_nodes_.end()) {
-//         child_nodes_.erase(it);
-//     }
-// }
-
 UctNode* UctNode::GetChild(std::pair<int, int> indices)
 {
     if (indices.first < 0 || indices.first >= static_cast<int>(child_node_addresses_.size())) {
@@ -111,10 +92,6 @@ void UctNode::SetFilter(std::array<std::array<std::array<bool, policy_width>, po
     filter_ = torch::from_blob(filter.data(), {policy_rotation, policy_weight, policy_width}, torch::kBool).clone();
 }
 
-// void UctNode::SetValue(float value)
-// {
-//     value_ = value;
-// }
 
 torch::Tensor UctNode::GetFilter()
 {

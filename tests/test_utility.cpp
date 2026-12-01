@@ -195,19 +195,23 @@ TEST(PixelToShot, RotationsShareVelocityAndAngle) {
 // Policy filters
 // ---------------------------------------------------------------------------
 
-TEST(CreateFilterFlat, MirrorSymmetricBetweenRotations) {
+// The legal shots the old filter dumps showed: rotation 0 (angular velocity +1)
+// aims at columns 18 and up, rotation 1 (-1) at columns below 14, and the fast
+// rows (above 10, takeout speeds) allow every column for both. The two
+// rotations mirror each other (column c <-> policy_width - 1 - c).
+TEST(CreateFilterFlat, ExactLegalPattern) {
     auto filt = createFilter();
-    int allowed[2] = {0, 0};
+    int allowed = 0;
     for (int v = 0; v < config::policy_weight; ++v) {
         for (int c = 0; c < config::policy_width; ++c) {
-            EXPECT_EQ(filt[Id3d1d(0, v, c)], filt[Id3d1d(1, v, config::policy_width - 1 - c)])
-                << "row " << v << " col " << c;
-            allowed[0] += filt[Id3d1d(0, v, c)];
-            allowed[1] += filt[Id3d1d(1, v, c)];
+            bool const fast = v > 10;
+            EXPECT_EQ(filt[Id3d1d(0, v, c)], fast || c >= 18) << "rotation 0 row " << v << " col " << c;
+            EXPECT_EQ(filt[Id3d1d(1, v, c)], fast || c < 14) << "rotation 1 row " << v << " col " << c;
+            allowed += filt[Id3d1d(0, v, c)] + filt[Id3d1d(1, v, c)];
         }
     }
-    EXPECT_GT(allowed[0], 0);
-    EXPECT_GT(allowed[1], 0);
+    // 11 slow rows x 14 columns + 5 fast rows x 32 columns, for each rotation.
+    EXPECT_EQ(allowed, 2 * (11 * 14 + 5 * config::policy_width));
 }
 
 TEST(CreateFilterFromState, MirrorSymmetricAndNonEmpty) {

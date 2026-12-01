@@ -23,10 +23,15 @@ public:
     std::optional<dc::Vector2> landing;
     int step_calls = 0;
     int set_stones_calls = 0;
+    // The first moving stone handed to SetStones: the delivered stone at release.
+    std::optional<StoneState> launched;
 
     void SetStones(AllStones const& stones) override {
         stones_ = stones;
         ++set_stones_calls;
+        for (auto const& stone : stones) {
+            if (!launched && stone && !IsStopped(*stone)) launched = *stone;
+        }
     }
 
     void Step() override {
@@ -65,16 +70,17 @@ private:
     std::vector<Collision> collisions_;
 };
 
-// Fake player: plays the requested shot exactly and records the calls.
+// Fake player: plays the requested shot, or `played` when set, and records the calls.
 class FakePlayer : public dc::players::IPlayer {
 public:
     int play_calls = 0;
     dc::moves::Shot last_shot;
+    std::optional<dc::moves::Shot> played;
 
     dc::moves::Shot Play(dc::moves::Shot const& shot) override {
         ++play_calls;
         last_shot = shot;
-        return shot;
+        return played.value_or(shot);
     }
     dc::players::Gender GetGender() const override { return dc::players::Gender::kUnknown; }
     const char* GetId() const noexcept override { return "fake_player"; }
@@ -167,6 +173,24 @@ TEST_F(ApplyMoveTest, PlayerReceivesRequestedShot) {
     EXPECT_FLOAT_EQ(player_.last_shot.translational_velocity, shot.translational_velocity);
     EXPECT_FLOAT_EQ(player_.last_shot.angular_velocity, shot.angular_velocity);
     EXPECT_FLOAT_EQ(player_.last_shot.release_angle, shot.release_angle);
+}
+
+// The simulator gets the shot the player actually played (with its error), not
+// the requested one, at the delivering team's next stone slot.
+TEST_F(ApplyMoveTest, SimulatorLaunchesThePlayedShot) {
+    dc::moves::Shot const requested(2.4f, 1.f, static_cast<float>(M_PI / 2));
+    dc::moves::Shot const played(2.35f, 1.f, static_cast<float>(M_PI / 2) + 0.01f);
+    player_.played = played;
+    sim_.landing = kTee;
+    Apply(requested);
+
+    ASSERT_TRUE(sim_.launched.has_value());
+    auto const v = played.ToVector2();
+    EXPECT_FLOAT_EQ(sim_.launched->translational_velocity.x, v.x);
+    EXPECT_FLOAT_EQ(sim_.launched->translational_velocity.y, v.y);
+    EXPECT_FLOAT_EQ(sim_.launched->angular_velocity, played.angular_velocity);
+    EXPECT_FLOAT_EQ(sim_.launched->position.x, 0.f);
+    EXPECT_FLOAT_EQ(sim_.launched->position.y, 0.f);
 }
 
 TEST_F(ApplyMoveTest, StoneShortOfHogLineIsRemoved) {

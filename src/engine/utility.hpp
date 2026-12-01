@@ -82,25 +82,17 @@ namespace digitalcurling::client {
     // GameStateからモデルに入力する形式に変換する
     inline ModelInput GameStateToInput(std::vector<dc::GameState> const game_states, dc::GameSetting game_setting, torch::Device device, torch::ScalarType dtype)
     {
-        // auto start = std::chrono::system_clock::now();
-        // auto now = std::chrono::system_clock::now();
-
         
         std::vector<torch::jit::IValue> inputs;
         int const size = static_cast<int>(game_states.size());
 
-        // torch::Tensor sheet = torch::zeros({static_cast<int>(game_states.size()), nChannel, height, width}).to(device);
         std::vector<float> sheet_array(width*height*nChannel*size, 0);
-        // sheet_array.resize(size);
         std::vector<int> end(size, 0);
         std::vector<int> score(size, 0);
-        // torch::Tensor shot = torch::zeros({static_cast<int>(game_states.size()), 1}).to(device);
 
         for (auto i=0; i < size; ++i){
-            // std::cout << "GameStateToInput: " << i << std::endl;
             if (game_states[i].IsGameOver()) continue; // 試合終了していたらスキップ
 
-            // shot.index({i, 0}) = (game_states[i].kShotPerEnd - game_states[i].shot) / 16.f;
             score[i] = 0;
             for (int e = 0; e < game_states[i].scores[static_cast<Team>(game_states[i].hammer)].size(); ++e) {
                 if (game_states[i].scores[game_states[i].hammer][e].has_value()) {
@@ -116,10 +108,6 @@ namespace digitalcurling::client {
             } else {
                 end[i] = 9; // エキストラエンドは10エンドと同じ
             }
-            // std::cout << game_states[i].kShotPerEnd << std::endl;
-            // now = std::chrono::system_clock::now();
-            // std::cout << "Input: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-
             
             for (auto l=0; l <= game_states[i].shot; ++l){
                 for (auto n=0; n < height; ++n){
@@ -142,9 +130,6 @@ namespace digitalcurling::client {
                     }
                 }  
             }
-            // now = std::chrono::system_clock::now();
-            // std::cout << "Input: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-
             for (size_t team_stone_idx = 0; team_stone_idx < 8; ++team_stone_idx) {
                 auto const& stone = game_states[i].stones[dc::GetOpponentTeam(game_states[i].hammer)][team_stone_idx];
                 if (stone) {
@@ -170,13 +155,7 @@ namespace digitalcurling::client {
         }
         torch::Tensor sheet = torch::from_blob(sheet_array.data(), {size, nChannel, height, width});
 
-        // now = std::chrono::system_clock::now();
-        // std::cout << "Input: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-
         inputs.push_back(sheet.to(dtype).to(device).clone());
-        // inputs.push_back(end);
-        // inputs.push_back(score);
-        // inputs.push_back(shot);
 
         ModelInput model_input;
 
@@ -190,7 +169,6 @@ namespace digitalcurling::client {
 
 inline std::array<std::array<std::array<bool, policy_width>, policy_weight>, policy_rotation> createFilter(dc::GameState game_state, dc::GameSetting game_setting)
 {
-    // torch::Tensor filt = torch::zeros({policy_rotation, policy_weight, policy_width}).to("cpu");
     std::array<std::array<std::array<bool, policy_width>, policy_weight>, policy_rotation> filt;
     filt.fill({});
 
@@ -201,45 +179,8 @@ inline std::array<std::array<std::array<bool, policy_width>, policy_weight>, pol
         for (auto j=0; j < policy_width; ++j){
             if ((min_velocity <= i) && (i < policy_weight) && (j < 14)) filt[1][i][j] = 1;
             if ((min_velocity <= i) && (i < policy_weight) && (j >= 18)) filt[0][i][j] = 1;
-
-            // if ((i < 37) && (j < 139)) filt.index({0, i, j}) = 0; // block siipdde guard
-            // if ((i < 37) && (j >= 48)) filt.index({1, i, j}) = 0;
         }
     }
-
-
-    // for (size_t team_stone_idx = 0; team_stone_idx < game_state.kShotPerEnd / 2; ++team_stone_idx) {
-    //     auto const& stone_hammer = game_state.stones[static_cast<size_t>(game_state.hammer)][team_stone_idx];
-    //     auto const& stone_nohammer = game_state.stones[static_cast<size_t>(dc::GetOpponentTeam(game_state.hammer))][team_stone_idx];
-    //     if (stone_hammer) {
-    //         std::pair <int, int> pixel = PositionToPixel(stone_hammer->position);
-    //         // std::cout << pixel << std::endl;
-    //         for (auto i=0; i < 50; ++i){
-    //             for (auto j=0; j < 187; ++j){
-    //                 if ((4*(i - 50) >= j - pixel.second + (pixel.first - 252)/20) && (4*(i - 50) <= j - pixel.second + (pixel.first - 252)/20 + 40)) {
-    //                     filt.index({1, i, j}) = 1;
-    //                 }
-    //                 if ((-4*(i - 50) <= j - (187 - (pixel.second - (pixel.first - 252)/20))) && (-4*(i - 50) >= j - (187 - (pixel.second - (pixel.first - 252)/20 - 40)))) {
-    //                     filt.index({0, i, j}) = 1;
-    //                 }
-    //             }
-    //         }
-    //     }
-    //     if (stone_nohammer) {
-    //         std::pair <int, int> pixel = PositionToPixel(stone_nohammer->position);
-    //         // std::cout << pixel << std::endl;
-    //         for (auto i=0; i < 50; ++i){
-    //             for (auto j=0; j < 187; ++j){
-    //                 if ((4*(i - 50) >= j - pixel.second + (pixel.first - 252)/20) && (4*(i - 50) <= j - pixel.second + (pixel.first - 252)/20 + 40)) {
-    //                     filt.index({1, i, j}) = 1;
-    //                 }
-    //                 if ((-4*(i - 50) <= j - (187 - (pixel.second - (pixel.first - 252)/20))) && (-4*(i - 50) >= j - (187 - (pixel.second - (pixel.first - 252)/20 - 40)))) {
-    //                     filt.index({0, i, j}) = 1;
-    //                 }
-    //             }
-    //         }
-    //     }
-    // }
 
     return filt;
 }
@@ -253,16 +194,11 @@ inline int Id3d1d(int i, int j, int k)
 inline std::array<bool, policy_width*policy_weight*policy_rotation> createFilter()
 {
     std::array<bool, policy_width*policy_weight*policy_rotation> filt{{}};
-    // filt.fill({});
-
-    int min_velocity = 0;
 
     for (auto i=0; i < policy_weight; ++i){
         for (auto j=0; j < policy_width; ++j){
-            // if ((min_velocity <= i) && (i < policy_weight) && (j < 14)) filt[Id3d1d(1, i, j)] = true;
             if (j < 14) filt[Id3d1d(1, i, j)] = true;
             else filt[Id3d1d(1, i, j)] = false;
-            // if (/*(min_velocity <= i) && (i < policy_weight) && */(j >= 18)) filt[Id3d1d(0, i, j)] = true;
             if (j >= 18) filt[Id3d1d(0, i, j)] = true;
             else filt[Id3d1d(0, i, j)] = false;
 
@@ -270,9 +206,6 @@ inline std::array<bool, policy_width*policy_weight*policy_rotation> createFilter
                 filt[Id3d1d(0, i, j)] = true;
                 filt[Id3d1d(1, i, j)] = true;
             }
-
-            // if ((i < 37) && (j < 139)) filt.index({0, i, j}) = 0; // block siipdde guard
-            // if ((i < 37) && (j >= 48)) filt.index({1, i, j}) = 0;
         }
     }
     return filt;
