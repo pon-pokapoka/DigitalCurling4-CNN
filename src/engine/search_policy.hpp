@@ -140,6 +140,39 @@ inline int LeastVisitedLegalAction(Visits const& child_visits,
     return best;
 }
 
+// Self-play exploration (AlphaGo Zero): mixes Dirichlet(alpha) noise into the
+// root prior over the legal actions, p'(a) = (1 - epsilon) p(a) + epsilon eta(a).
+// The legal actions' total prior is unchanged and illegal actions are left
+// alone. Does nothing when epsilon or alpha is not positive, or nothing is legal.
+// A small alpha puts most of the noise on a few actions, so a handful of
+// low-prior shots get searched in earnest rather than all of them a little.
+inline void MixDirichletNoise(std::vector<float>& policy,
+                              std::vector<int> const& legal_actions,
+                              float alpha,
+                              float epsilon,
+                              std::mt19937& gen)
+{
+    if (!(epsilon > 0.f) || !(alpha > 0.f) || legal_actions.empty()) return;
+    epsilon = std::min(epsilon, 1.f);
+    // Gamma(alpha) draws normalised to a Dirichlet draw. With alpha << 1 they can
+    // all underflow to 0; then the noise goes to one action, Dirichlet's limit.
+    std::gamma_distribution<double> gamma(alpha, 1.0);
+    std::vector<double> eta(legal_actions.size());
+    double sum = 0.;
+    for (auto& e : eta) sum += (e = gamma(gen));
+    if (!(sum > 0.)) {
+        std::fill(eta.begin(), eta.end(), 0.);
+        eta[std::uniform_int_distribution<std::size_t>(0, eta.size() - 1)(gen)] = 1.;
+        sum = 1.;
+    }
+    double legal_mass = 0.;
+    for (int a : legal_actions) legal_mass += policy[a];
+    for (std::size_t i = 0; i < legal_actions.size(); ++i) {
+        float& p = policy[legal_actions[i]];
+        p = static_cast<float>((1. - epsilon) * p + epsilon * legal_mass * eta[i] / sum);
+    }
+}
+
 // Minimum visits a root move needs to be chosen as the final move: at least
 // config::min_visit_fraction of the root's visits and config::min_visit_ratio of
 // the most-visited move's, but never more than the most-visited move has, so

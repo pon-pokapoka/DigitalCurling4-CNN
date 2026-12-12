@@ -65,6 +65,12 @@ int main(int argc, char const* argv[])
     app.add_option("--record-dir", record_dir,
         "Write each search's root visit counts and values to this directory, one JSON Lines file per match and team")
         ->envname("DC_RECORD_DIR");
+    app.add_option("--dirichlet-epsilon", engine_options.dirichlet_epsilon,
+        "Self-play: weight of the Dirichlet noise mixed into the root prior of every search (0: off)")
+        ->check(CLI::Range(0.f, 1.f))->envname("DC_DIRICHLET_EPSILON");
+    app.add_option("--dirichlet-alpha", engine_options.dirichlet_alpha,
+        "Self-play: concentration of that noise; smaller puts it on fewer shots")
+        ->check(CLI::PositiveNumber)->envname("DC_DIRICHLET_ALPHA");
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
     std::string plugin_dir;

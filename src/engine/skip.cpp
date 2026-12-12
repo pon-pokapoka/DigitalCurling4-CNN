@@ -132,7 +132,9 @@ legal_actions_(search_policy::LegalActions(legal_mask_)),
 options_(std::move(options)),
 root_action_(),
 root_explored_(),
-root_explore_visits_(search_policy::kNumActions, 0)
+root_explore_visits_(search_policy::kNumActions, 0),
+root_prior_(),
+noise_gen_(std::random_device{}())
 {
     // Before the model loads, so a bad path fails fast.
     if (!options_.record_dir.empty()) {
@@ -502,7 +504,14 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // root node
     std::unique_ptr<UctNode> root_node(new UctNode());
     root_node->SetGameState(current_game_state);
-    root_node->SetEvaluatedResults(policy_value.first.data_ptr<float>(), policy_value.second[0]);
+    {
+        float const* prior = policy_value.first.data_ptr<float>();
+        root_prior_.assign(prior, prior + search_policy::kNumActions);
+        std::vector<float> root_policy = root_prior_;
+        search_policy::MixDirichletNoise(root_policy, legal_actions_, options_.dirichlet_alpha,
+                                         options_.dirichlet_epsilon, noise_gen_);
+        root_node->SetEvaluatedResults(root_policy.data(), policy_value.second[0]);
+    }
     // The CPU and the GPU work at the same time: while workers search, the batch
     // from the previous iteration is being evaluated. Its children join the tree
     // when the results arrive, and until then their virtual loss keeps the path
@@ -644,7 +653,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     int pixel_id = search_policy::FinalMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_);
     if (pixel_id < 0) {
         // Nothing was searched: play the network's favourite legal shot.
-        auto const& prior = root_node->GetPolicyValues();
+        auto const& prior = root_prior_;
         pixel_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
                                      [&](int a, int b) { return prior[a] < prior[b]; });
     }
@@ -658,7 +667,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
 
 void Skip::ReportSearch(UctNode& root, float root_value, int action, int evaluations, long long msec)
 {
-    auto stats = CollectRootStats(root.ChildVisits(), root.ChildSums(), root.GetPolicyValues(), root_explore_visits_);
+    auto stats = CollectRootStats(root.ChildVisits(), root.ChildSums(), root_prior_, root_explore_visits_);
 
     long long visits = 0;
     long long explore_visits = 0;
@@ -713,6 +722,8 @@ void Skip::ReportSearch(UctNode& root, float root_value, int action, int evaluat
         record.shot = PixelToShot(action);
         record.evaluations = evaluations;
         record.time_ms = msec;
+        record.dirichlet_epsilon = options_.dirichlet_epsilon;
+        record.dirichlet_alpha = options_.dirichlet_alpha;
         recorder_->Write(std::move(record));
     }
 }

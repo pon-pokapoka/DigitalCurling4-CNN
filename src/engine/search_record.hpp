@@ -31,7 +31,7 @@ struct RootActionStats {
     int visits = 0;          // all visits, including forced exploration
     int explore_visits = 0;  // the part of `visits` from forced root exploration
     float mean_value = 0.f;  // mean win probability of the searching team
-    float prior = 0.f;       // the network's policy for this shot
+    float prior = 0.f;       // the network's policy for this shot, before any root noise
 };
 
 // The root's visited shots, most-visited first (ties by action). Read once the
@@ -54,6 +54,8 @@ struct SearchRecord {
     moves::Shot shot;                // the shot sent for chosen_action
     int evaluations = 0;             // positions evaluated by the network
     long long time_ms = 0;           // search time
+    float dirichlet_epsilon = 0.f;   // root noise of this search (EngineOptions); 0: none
+    float dirichlet_alpha = 0.f;
 };
 
 // The record as one JSON object. Per-shot statistics are parallel arrays

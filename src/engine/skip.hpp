@@ -4,6 +4,7 @@
 #ifndef SKIP_HPP
 #define SKIP_HPP
 
+#include <random>
 #include <vector>
 #include <utility>
 
@@ -84,6 +85,11 @@ class Skip
         std::array<int, nLoop> root_action_;
         std::array<bool, nLoop> root_explored_;
         std::vector<int> root_explore_visits_; // per action, this search
+
+        // The network's root prior before any Dirichlet noise, for the records:
+        // training targets are built on the network's own policy.
+        std::vector<float> root_prior_;
+        std::mt19937 noise_gen_;
 
         // Verbose summary and the record of the search that chose `action`.
         void ReportSearch(UctNode& root, float root_value, int action,

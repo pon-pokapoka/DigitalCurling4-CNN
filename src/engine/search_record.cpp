@@ -70,6 +70,7 @@ nlohmann::json ToJson(SearchRecord const& r)
         {"shot", r.shot},
         {"evaluations", r.evaluations},
         {"time_ms", r.time_ms},
+        {"dirichlet", {{"epsilon", r.dirichlet_epsilon}, {"alpha", r.dirichlet_alpha}}},
     };
 }
 

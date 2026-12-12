@@ -64,6 +64,8 @@ SearchRecord SampleRecord()
     r.shot = moves::Shot(2.4f, 1.f, 1.5f);
     r.evaluations = 40;
     r.time_ms = 1234;
+    r.dirichlet_epsilon = 0.25f;
+    r.dirichlet_alpha = 0.5f;
     return r;
 }
 
@@ -122,6 +124,8 @@ TEST(SearchRecordJson, HasTheFieldsTrainingReads) {
     EXPECT_FLOAT_EQ(j["shot"]["translational_velocity"].get<float>(), 2.4f);
     EXPECT_EQ(j["evaluations"], 40);
     EXPECT_EQ(j["time_ms"], 1234);
+    EXPECT_FLOAT_EQ(j["dirichlet"]["epsilon"].get<float>(), 0.25f);
+    EXPECT_FLOAT_EQ(j["dirichlet"]["alpha"].get<float>(), 0.5f);
 }
 
 // --- RecordFileName -----------------------------------------------------------

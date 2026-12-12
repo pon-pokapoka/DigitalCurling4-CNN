@@ -111,6 +111,8 @@ docker run --rm --gpus all \
 | `--verbose` | `DC_VERBOSE` | After each search, print the ten most-visited shots with their visits, mean values and priors. | off |
 | `--perf-log` | `DC_PERF_LOG` | Print the search loop's timings every batch. For profiling: it prints many lines per shot. | off |
 | `--record-dir` | `DC_RECORD_DIR` | Write a record of each search to this directory, for training (see [Search records](#search-records)). | unset (no records) |
+| `--dirichlet-epsilon` | `DC_DIRICHLET_EPSILON` | Self-play exploration: weight of the Dirichlet noise mixed into the root prior of every search, as in AlphaGo Zero (0.25 there). Not for tournaments. | 0 (off) |
+| `--dirichlet-alpha` | `DC_DIRICHLET_ALPHA` | Concentration of that noise: about 10 / legal shots; smaller puts it on fewer shots. | 0.016 |
 
 `--host` and `--id` are required to start the client. Every option can also be set with its environment
 variable; when both are given, the argument wins. A password passed in `DC_AUTH_PW` doesn't appear in the
@@ -132,6 +134,7 @@ filesystem, point it at a mounted volume. Each line holds:
 | `actions` | Parallel arrays over the visited shots, most visited first: `action` (index into the policy grid), `visits`, `explore_visits`, `mean_value` and `prior`. |
 | `chosen_action`, `shot` | The shot played, as a policy index and as the `Shot` sent. |
 | `evaluations`, `time_ms` | Positions evaluated by the network, and the search time. |
+| `dirichlet` | `epsilon` and `alpha` of the root noise of this search; `epsilon` 0 means none. `prior` is always the network's, before the noise. |
 
 Every value is the searching team's win probability. `visits` includes the forced exploration at the root,
 which spreads visits over all legal shots; `explore_visits` is that part, so use `visits - explore_visits`
