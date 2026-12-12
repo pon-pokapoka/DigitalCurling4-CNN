@@ -67,10 +67,13 @@ nlohmann::json ToJson(SearchRecord const& r)
             {"prior", prior},
         }},
         {"chosen_action", r.chosen_action},
+        {"best_action", r.best_action},
         {"shot", r.shot},
         {"evaluations", r.evaluations},
         {"time_ms", r.time_ms},
         {"dirichlet", {{"epsilon", r.dirichlet_epsilon}, {"alpha", r.dirichlet_alpha}}},
+        {"temperature", {{"value", r.temperature}, {"shots", r.temperature_shots},
+                         {"max_drop", r.temperature_max_drop}}},
     };
 }
 

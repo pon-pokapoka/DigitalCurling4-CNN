@@ -218,6 +218,55 @@ inline int FinalMove(Visits const& child_visits, Sums const& child_sums, std::ve
     return best;
 }
 
+// Self-play exploration: the final move sampled instead of taken greedily.
+// Candidates are the legal moves FinalMove could choose (at least
+// FinalVisitThreshold visits) whose mean value is at most `max_value_drop`
+// below the best of them, so a sampled move is never clearly worse. Each is
+// drawn with weight (visits - explore_visits)^(1 / temperature), as AlphaGo
+// Zero did with visit counts, leaving forced root exploration out of the
+// weights. `explore_visits` may be empty (counted as 0). With temperature not
+// positive, or no candidate with a positive weight, returns FinalMove.
+template <class Visits, class Sums>
+inline int SampleFinalMove(Visits const& child_visits,
+                           Sums const& child_sums,
+                           std::vector<int> const& explore_visits,
+                           std::vector<int> const& legal_actions,
+                           float temperature,
+                           float max_value_drop,
+                           std::mt19937& gen)
+{
+    int const best = FinalMove(child_visits, child_sums, legal_actions);
+    if (best < 0 || !(temperature > 0.f)) return best;
+
+    int max_visits = 0;
+    int total_visits = 0;
+    for (int a : legal_actions) {
+        int const visits = child_visits[a];
+        max_visits = std::max(max_visits, visits);
+        total_visits += visits;
+    }
+    int const threshold = FinalVisitThreshold(max_visits, total_visits);
+    float const best_mean = float(child_sums[best]) / int(child_visits[best]);
+
+    std::vector<int> candidates;
+    std::vector<double> weights;
+    for (int a : legal_actions) {
+        int const visits = child_visits[a];
+        if (visits < threshold) continue;
+        if (float(child_sums[a]) / visits < best_mean - max_value_drop) continue;
+        int const own = visits - (explore_visits.empty() ? 0 : explore_visits[a]);
+        if (own <= 0) continue;
+        // In logs, so large visit counts at low temperature don't overflow.
+        candidates.push_back(a);
+        weights.push_back(std::log(static_cast<double>(own)) / temperature);
+    }
+    if (candidates.empty()) return best;
+    double const top = *std::max_element(weights.begin(), weights.end());
+    for (auto& w : weights) w = std::exp(w - top);
+    std::discrete_distribution<std::size_t> pick(weights.begin(), weights.end());
+    return candidates[pick(gen)];
+}
+
 } // namespace digitalcurling::client::search_policy
 
 #endif // SEARCH_POLICY_HPP

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <random>
 #include <set>
 #include <utility>
@@ -397,6 +398,75 @@ TEST(MixDirichletNoise, SmallAlphaConcentratesTheNoise) {
         top += *std::max_element(p.begin(), p.end()) / draws;
     }
     EXPECT_GT(top, 0.1);  // vs 1 / 630 for even noise
+}
+
+// --- SampleFinalMove ---------------------------------------------------------
+
+// Moves 1..3 well tested and close in value, 4 close but barely visited, 5 well
+// tested but clearly worse.
+struct SampleCase {
+    std::vector<int> visits = std::vector<int>(kActions, 0);
+    std::vector<float> sums = std::vector<float>(kActions, 0.f);
+    std::vector<int> legal = {1, 2, 3, 4, 5};
+    SampleCase() {
+        visits[1] = 1000; sums[1] = 600.f;   // 0.60, most visited
+        visits[2] = 500;  sums[2] = 310.f;   // 0.62, the best value: FinalMove's choice
+        visits[3] = 250;  sums[3] = 150.f;   // 0.60
+        visits[4] = 3;    sums[4] = 2.f;     // too few visits
+        visits[5] = 400;  sums[5] = 160.f;   // 0.40, too far below
+    }
+};
+
+std::map<int, int> Counts(SampleCase const& c, std::vector<int> const& explore, float t, float drop, int n) {
+    std::mt19937 gen(5);
+    std::map<int, int> counts;
+    for (int i = 0; i < n; ++i) ++counts[sp::SampleFinalMove(c.visits, c.sums, explore, c.legal, t, drop, gen)];
+    return counts;
+}
+
+TEST(SampleFinalMove, OffIsFinalMove) {
+    SampleCase c;
+    EXPECT_EQ(sp::FinalMove(c.visits, c.sums, c.legal), 2);
+    auto const counts = Counts(c, {}, 0.f, 0.03f, 100);
+    EXPECT_EQ(counts, (std::map<int, int>{{2, 100}}));
+}
+
+TEST(SampleFinalMove, OnlyWellTestedMovesNearTheBest) {
+    SampleCase c;
+    auto const counts = Counts(c, {}, 1.f, 0.03f, 4000);
+    EXPECT_EQ(counts.count(4), 0u);  // too few visits
+    EXPECT_EQ(counts.count(5), 0u);  // 0.22 below the best
+    // Weights 1000 : 500 : 250 at temperature 1.
+    EXPECT_NEAR(counts.at(1) / 4000., 1000. / 1750, 0.03);
+    EXPECT_NEAR(counts.at(2) / 4000., 500. / 1750, 0.03);
+    EXPECT_NEAR(counts.at(3) / 4000., 250. / 1750, 0.03);
+}
+
+TEST(SampleFinalMove, ZeroDropKeepsTheBest) {
+    SampleCase c;
+    EXPECT_EQ(Counts(c, {}, 1.f, 0.f, 200), (std::map<int, int>{{2, 200}}));
+}
+
+TEST(SampleFinalMove, LowTemperatureFavoursTheMostVisited) {
+    SampleCase c;
+    auto const counts = Counts(c, {}, 0.1f, 0.03f, 500);
+    EXPECT_GT(counts.at(1), 490);  // weights 1000^10 : 500^10 : 250^10
+}
+
+TEST(SampleFinalMove, ForcedVisitsDontCount) {
+    SampleCase c;
+    std::vector<int> explore(kActions, 0);
+    explore[1] = 1000;  // all of move 1's visits were forced: weight 0
+    auto const counts = Counts(c, explore, 1.f, 0.03f, 500);
+    EXPECT_EQ(counts.count(1), 0u);
+    EXPECT_GT(counts.at(2), counts.at(3));
+}
+
+TEST(SampleFinalMove, NothingSearched) {
+    std::vector<int> visits(kActions, 0);
+    std::vector<float> sums(kActions, 0.f);
+    std::mt19937 gen(6);
+    EXPECT_EQ(sp::SampleFinalMove(visits, sums, {}, {1, 2}, 1.f, 0.03f, gen), -1);
 }
 
 }  // namespace

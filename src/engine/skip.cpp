@@ -650,22 +650,30 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // The highest mean win rate among well-tested moves, as dlshogi does: a move
     // needs config::min_visit_fraction of the root's visits and min_visit_ratio
     // of the most-visited move's, so a move can't win on a few lucky outcomes.
-    int pixel_id = search_policy::FinalMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_);
-    if (pixel_id < 0) {
+    int best_id = search_policy::FinalMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_);
+    if (best_id < 0) {
         // Nothing was searched: play the network's favourite legal shot.
         auto const& prior = root_prior_;
-        pixel_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
-                                     [&](int a, int b) { return prior[a] < prior[b]; });
+        best_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
+                                    [&](int a, int b) { return prior[a] < prior[b]; });
+    }
+    // Self-play: early in the end, sometimes another well-tested move nearly as good.
+    int pixel_id = best_id;
+    if (options_.temperature > 0.f && current_game_state.shot < options_.temperature_shots) {
+        int const sampled = search_policy::SampleFinalMove(
+            root_node->ChildVisits(), root_node->ChildSums(), root_explore_visits_, legal_actions_,
+            options_.temperature, options_.temperature_max_drop, noise_gen_);
+        if (sampled >= 0) pixel_id = sampled;
     }
 
     if (options_.verbose || recorder_) {
-        ReportSearch(*root_node, policy_value.second[0], pixel_id, count, msec);
+        ReportSearch(*root_node, policy_value.second[0], pixel_id, best_id, count, msec);
     }
 
     return dc::moves::Move(PixelToShot(pixel_id));
 }
 
-void Skip::ReportSearch(UctNode& root, float root_value, int action, int evaluations, long long msec)
+void Skip::ReportSearch(UctNode& root, float root_value, int action, int best_action, int evaluations, long long msec)
 {
     auto stats = CollectRootStats(root.ChildVisits(), root.ChildSums(), root_prior_, root_explore_visits_);
 
@@ -719,11 +727,15 @@ void Skip::ReportSearch(UctNode& root, float root_value, int action, int evaluat
         record.search_value = search_value;
         record.actions = std::move(stats);
         record.chosen_action = action;
+        record.best_action = best_action;
         record.shot = PixelToShot(action);
         record.evaluations = evaluations;
         record.time_ms = msec;
         record.dirichlet_epsilon = options_.dirichlet_epsilon;
         record.dirichlet_alpha = options_.dirichlet_alpha;
+        record.temperature = options_.temperature;
+        record.temperature_shots = options_.temperature_shots;
+        record.temperature_max_drop = options_.temperature_max_drop;
         recorder_->Write(std::move(record));
     }
 }

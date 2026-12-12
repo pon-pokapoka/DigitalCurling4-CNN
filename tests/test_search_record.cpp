@@ -61,6 +61,10 @@ SearchRecord SampleRecord()
     r.search_value = 0.5f;
     r.actions = {{7, 30, 2, 0.5f, 0.125f}, {3, 10, 1, 0.25f, 0.5f}};
     r.chosen_action = 7;
+    r.best_action = 3;
+    r.temperature = 1.f;
+    r.temperature_shots = 4;
+    r.temperature_max_drop = 0.03f;
     r.shot = moves::Shot(2.4f, 1.f, 1.5f);
     r.evaluations = 40;
     r.time_ms = 1234;
@@ -121,6 +125,10 @@ TEST(SearchRecordJson, HasTheFieldsTrainingReads) {
     EXPECT_EQ(j["actions"]["mean_value"], nlohmann::json({0.5, 0.25}));
     EXPECT_EQ(j["actions"]["prior"], nlohmann::json({0.125, 0.5}));
     EXPECT_EQ(j["chosen_action"], 7);
+    EXPECT_EQ(j["best_action"], 3);
+    EXPECT_FLOAT_EQ(j["temperature"]["value"].get<float>(), 1.f);
+    EXPECT_EQ(j["temperature"]["shots"], 4);
+    EXPECT_FLOAT_EQ(j["temperature"]["max_drop"].get<float>(), 0.03f);
     EXPECT_FLOAT_EQ(j["shot"]["translational_velocity"].get<float>(), 2.4f);
     EXPECT_EQ(j["evaluations"], 40);
     EXPECT_EQ(j["time_ms"], 1234);

@@ -71,6 +71,15 @@ int main(int argc, char const* argv[])
     app.add_option("--dirichlet-alpha", engine_options.dirichlet_alpha,
         "Self-play: concentration of that noise; smaller puts it on fewer shots")
         ->check(CLI::PositiveNumber)->envname("DC_DIRICHLET_ALPHA");
+    app.add_option("--temperature", engine_options.temperature,
+        "Self-play: sample the move from the search's visits at this temperature (0: off, always the best)")
+        ->check(CLI::NonNegativeNumber)->envname("DC_TEMPERATURE");
+    app.add_option("--temperature-shots", engine_options.temperature_shots,
+        "Self-play: sample only on the first this many shots of each end")
+        ->check(CLI::Range(0, 16))->envname("DC_TEMPERATURE_SHOTS");
+    app.add_option("--temperature-max-drop", engine_options.temperature_max_drop,
+        "Self-play: sample only among moves at most this much win probability below the best")
+        ->check(CLI::Range(0.f, 1.f))->envname("DC_TEMPERATURE_MAX_DROP");
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
     std::string plugin_dir;

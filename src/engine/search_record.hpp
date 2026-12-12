@@ -51,11 +51,15 @@ struct SearchRecord {
     float search_value = 0.f;        // visit-weighted mean value of the root's shots
     std::vector<RootActionStats> actions;
     int chosen_action = -1;
+    int best_action = -1;            // the search's own choice; differs when temperature sampled another
     moves::Shot shot;                // the shot sent for chosen_action
     int evaluations = 0;             // positions evaluated by the network
     long long time_ms = 0;           // search time
     float dirichlet_epsilon = 0.f;   // root noise of this search (EngineOptions); 0: none
     float dirichlet_alpha = 0.f;
+    float temperature = 0.f;         // move sampling (EngineOptions); 0: none
+    int temperature_shots = 0;
+    float temperature_max_drop = 0.f;
 };
 
 // The record as one JSON object. Per-shot statistics are parallel arrays

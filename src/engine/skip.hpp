@@ -91,8 +91,9 @@ class Skip
         std::vector<float> root_prior_;
         std::mt19937 noise_gen_;
 
-        // Verbose summary and the record of the search that chose `action`.
-        void ReportSearch(UctNode& root, float root_value, int action,
+        // Verbose summary and the record of the search that chose `action`
+        // (`best_action` unless temperature sampling picked another).
+        void ReportSearch(UctNode& root, float root_value, int action, int best_action,
                           int evaluations, long long msec);
 
         // Evaluates the search's batches. Declared last, so it is joined before

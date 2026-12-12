@@ -32,6 +32,14 @@ struct EngineOptions {
     float dirichlet_epsilon = 0.f;
     float dirichlet_alpha = 0.016f;
 
+    // Self-play only: on the first `temperature_shots` shots of each end, the
+    // move is sampled from the search (search_policy::SampleFinalMove) among
+    // moves at most `temperature_max_drop` win probability below the best.
+    // temperature 0 is off.
+    float temperature = 0.f;
+    int temperature_shots = 4;
+    float temperature_max_drop = 0.03f;
+
     // Copied into each record, so records can be joined with the server's.
     std::string match_id;
     std::string build_id;
