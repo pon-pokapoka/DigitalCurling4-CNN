@@ -20,6 +20,7 @@
 #include "digitalcurling/client/client_helpers.hpp"
 #include "build_id.hpp"
 #include "engine/model_identity.hpp"
+#include "engine/build_features.hpp"
 
 using json = nlohmann::json;
 
@@ -68,7 +69,9 @@ Team ClientBase::JoinGame(Team const& team, std::string const& auth_id, std::str
     // The short name by default, for external servers such as tournaments.
     // DC_TEAM_NAME_FULL=1 adds the build ID and the model and table hashes, so
     // an internal server's records show exactly which client played.
-    bool const full_name = EnvFlag("DC_TEAM_NAME_FULL");
+    // Only in a self-play build (build_features.hpp).
+    bool full_name = false;
+    if constexpr (kSelfPlayBuild) full_name = EnvFlag("DC_TEAM_NAME_FULL");
     std::string const team_name = ComposeTeamName(
         GetName(), full_name, DIGITALCURLING_CLIENT_BUILD_ID,
         full_name ? LoadedModelIdentity() : ModelIdentity{});

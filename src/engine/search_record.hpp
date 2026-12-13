@@ -19,27 +19,13 @@
 
 #include "digitalcurling/digitalcurling.hpp"
 #include "model_identity.hpp"
+#include "root_stats.hpp"
 #include "worker_thread.hpp"
 
 namespace digitalcurling::client {
 
 // Bumped when a field changes meaning or is removed, so readers can tell.
 constexpr int kSearchRecordVersion = 1;
-
-struct RootActionStats {
-    int action = 0;          // index into the policy grid
-    int visits = 0;          // all visits, including forced exploration
-    int explore_visits = 0;  // the part of `visits` from forced root exploration
-    float mean_value = 0.f;  // mean win probability of the searching team
-    float prior = 0.f;       // the network's policy for this shot
-};
-
-// The root's visited shots, most-visited first (ties by action). Read once the
-// search has stopped. `explore_visits` may be empty (counted as 0).
-std::vector<RootActionStats> CollectRootStats(std::vector<std::atomic<int>> const& visits,
-                                              std::vector<std::atomic<float>> const& sums,
-                                              std::vector<float> const& prior,
-                                              std::vector<int> const& explore_visits);
 
 struct SearchRecord {
     std::string match_id;
@@ -51,9 +37,15 @@ struct SearchRecord {
     float search_value = 0.f;        // visit-weighted mean value of the root's shots
     std::vector<RootActionStats> actions;
     int chosen_action = -1;
+    int best_action = -1;            // the search's own choice; differs when temperature sampled another
     moves::Shot shot;                // the shot sent for chosen_action
     int evaluations = 0;             // positions evaluated by the network
     long long time_ms = 0;           // search time
+    float dirichlet_epsilon = 0.f;   // root noise of this search (EngineOptions); 0: none
+    float dirichlet_alpha = 0.f;
+    float temperature = 0.f;         // move sampling (EngineOptions); 0: none
+    int temperature_shots = 0;
+    float temperature_max_drop = 0.f;
 };
 
 // The record as one JSON object. Per-shot statistics are parallel arrays

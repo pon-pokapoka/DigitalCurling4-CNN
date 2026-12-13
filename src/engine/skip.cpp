@@ -32,6 +32,8 @@
 #include "search_policy.hpp"
 #include "backup.hpp"
 #include "model_identity.hpp"
+#include "build_features.hpp"
+#include "profile.hpp"
 #include <sstream>
 
 namespace F = torch::nn::functional;
@@ -132,12 +134,17 @@ legal_actions_(search_policy::LegalActions(legal_mask_)),
 options_(std::move(options)),
 root_action_(),
 root_explored_(),
-root_explore_visits_(search_policy::kNumActions, 0)
+root_explore_visits_(search_policy::kNumActions, 0),
+root_prior_(),
+noise_gen_(std::random_device{}())
 {
     // Before the model loads, so a bad path fails fast.
+#ifdef DIGITALCURLING_CLIENT_SELFPLAY
     if (!options_.record_dir.empty()) {
         recorder_ = std::make_unique<SearchRecorder>(options_.record_dir);
     }
+#endif
+    profile::SetEnabled(PerfLog());
 
     int const client_threads = ResolveClientThreads();
     omp_set_dynamic(0);
@@ -259,17 +266,19 @@ void Skip::OnInit(
     // ショット数で等分するが、超過分を考慮して0.9倍しておく
     limit_ = std::chrono::milliseconds(static_cast<long long>(game_setting_.thinking_time[team_].count() * 0.9 / (kShotPerEnd_) / game_setting_.max_end));
 
+#ifdef DIGITALCURLING_CLIENT_SELFPLAY
     if (recorder_) {
         recorder_->Open(options_.match_id, team_);
         std::cout << "Recording searches to " << recorder_->File().string() << std::endl;
     }
+#endif
 
 }
 
 float Skip::search(UctNode* current_node, int k)
 {
-    auto start_total = std::chrono::steady_clock::now();
-    g_search_profile.calls.fetch_add(1, std::memory_order_relaxed);
+    auto const start_total = profile::Now();
+    profile::Count(g_search_profile.calls);
 
     float result = current_node->GetValue();
 
@@ -278,7 +287,7 @@ float Skip::search(UctNode* current_node, int k)
         std::uniform_real_distribution<> dis(0.0, 1.0);
 
 
-        auto start_ucb = std::chrono::steady_clock::now();
+        auto const start_ucb = profile::Now();
 
         bool const my_turn = current_node->GetGameState().GetNextTeam() == team_;
         bool const is_root = current_node->GetParent() == nullptr;
@@ -300,11 +309,7 @@ float Skip::search(UctNode* current_node, int k)
             root_action_[k] = action;
             root_explored_[k] = explore_action >= 0;
         }
-        auto end_ucb = std::chrono::steady_clock::now();
-        g_search_profile.ucb_ns.fetch_add(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(end_ucb - start_ucb).count(),
-            std::memory_order_relaxed
-        );
+        profile::AddSince(g_search_profile.ucb_ns, start_ucb);
 
 
 
@@ -322,7 +327,7 @@ float Skip::search(UctNode* current_node, int k)
 
 
         if (!(next_node) || (action_visit_count < expand_threshold) || is_last_shot) {
-            auto start_sim = std::chrono::steady_clock::now();
+            auto const start_sim = profile::Now();
             queue_create_child_[k] = current_node;
             queue_create_child_index_[k] = std::make_pair(action, sim_slot);
             flag_create_child_[k] = true;
@@ -330,35 +335,23 @@ float Skip::search(UctNode* current_node, int k)
             // must see this path as taken for all of that time.
             updateCount(current_node, queue_create_child_index_[k], virtual_loss);
             SimulateMove(current_node, queue_create_child_index_[k], k);
-            auto end_sim = std::chrono::steady_clock::now();
-            g_search_profile.sim_calls.fetch_add(1, std::memory_order_relaxed);
-            g_search_profile.simulate_ns.fetch_add(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(end_sim - start_sim).count(),
-                std::memory_order_relaxed
-            );
+            profile::Count(g_search_profile.sim_calls);
+            profile::AddSince(g_search_profile.simulate_ns, start_sim);
 
         } else {
             
             if (next_node->GetEvaluated()) result = next_node->GetValue();
 
             if (next_node->GetEvaluated() & (next_node->GetGameState().shot > 0)) {
-                auto start_recurse = std::chrono::steady_clock::now();
+                auto const start_recurse = profile::Now();
                 result = search(next_node, k);
-                auto end_recurse = std::chrono::steady_clock::now();
-                g_search_profile.recurse_calls.fetch_add(1, std::memory_order_relaxed);
-                g_search_profile.recurse_ns.fetch_add(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(end_recurse - start_recurse).count(),
-                    std::memory_order_relaxed
-                );
+                profile::Count(g_search_profile.recurse_calls);
+                profile::AddSince(g_search_profile.recurse_ns, start_recurse);
             }
         }
     }
 
-    auto end_total = std::chrono::steady_clock::now();
-    g_search_profile.total_ns.fetch_add(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end_total - start_total).count(),
-        std::memory_order_relaxed
-    );
+    profile::AddSince(g_search_profile.total_ns, start_total);
     return result;
 }
 
@@ -379,7 +372,7 @@ void Skip::updateCount(UctNode* node, std::pair<int, int> indices, int count)
 
 void Skip::SimulateMove(UctNode* current_node, std::pair<int, int> indices, int k)
 {
-    auto start_setup = std::chrono::steady_clock::now();
+    auto const start_setup = profile::Now();
     auto temp_move = moves::Move(PixelToShot(indices.first));
 
     temp_game_states_[k] = current_node->GetGameState();
@@ -410,13 +403,9 @@ void Skip::SimulateMove(UctNode* current_node, std::pair<int, int> indices, int 
         ? *simulators_[sim_index]
         : *simulator_;
 
-    auto end_setup = std::chrono::steady_clock::now();
-    g_search_profile.simulate_setup_ns.fetch_add(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end_setup - start_setup).count(),
-        std::memory_order_relaxed
-    );
+    profile::AddSince(g_search_profile.simulate_setup_ns, start_setup);
 
-    auto start_apply = std::chrono::steady_clock::now();
+    auto const start_apply = profile::Now();
 
     ApplyMove(
         game_rule_,
@@ -428,11 +417,7 @@ void Skip::SimulateMove(UctNode* current_node, std::pair<int, int> indices, int 
         std::chrono::milliseconds(0)
     );
 
-    auto end_apply = std::chrono::steady_clock::now();
-    g_search_profile.apply_move_ns.fetch_add(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end_apply - start_apply).count(),
-        std::memory_order_relaxed
-    );
+    profile::AddSince(g_search_profile.apply_move_ns, start_apply);
 
 }
 
@@ -446,13 +431,13 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
 
     ModelInput model_input = GameStateToInput(game_states, game_setting, device_, dtype_);
     now = std::chrono::system_clock::now();
-    if (options_.perf_log) {
+    if (PerfLog()) {
         std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
     }
 
     auto outputs = module_.forward(model_input.inputs).toTuple();
     now = std::chrono::system_clock::now();
-    if (options_.perf_log) {
+    if (PerfLog()) {
         std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
     }
 
@@ -473,7 +458,7 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
                                                     game_setting_.max_end, win_table_);
     }
     now = std::chrono::system_clock::now();
-    if (options_.perf_log) {
+    if (PerfLog()) {
         std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
     }
 
@@ -502,7 +487,16 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // root node
     std::unique_ptr<UctNode> root_node(new UctNode());
     root_node->SetGameState(current_game_state);
-    root_node->SetEvaluatedResults(policy_value.first.data_ptr<float>(), policy_value.second[0]);
+    {
+        float const* prior = policy_value.first.data_ptr<float>();
+        root_prior_.assign(prior, prior + search_policy::kNumActions);
+        std::vector<float> root_policy = root_prior_;
+        if constexpr (kSelfPlayBuild) {
+            search_policy::MixDirichletNoise(root_policy, legal_actions_, options_.dirichlet_alpha,
+                                             options_.dirichlet_epsilon, noise_gen_);
+        }
+        root_node->SetEvaluatedResults(root_policy.data(), policy_value.second[0]);
+    }
     // The CPU and the GPU work at the same time: while workers search, the batch
     // from the previous iteration is being evaluated. Its children join the tree
     // when the results arrive, and until then their virtual loss keeps the path
@@ -555,8 +549,12 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     auto a = std::chrono::system_clock::now();
     auto b = std::chrono::system_clock::now();
     while ((now - start < limit_)){
-        ResetSearchProfile();
-        ResetApplyMoveProfile();
+        if constexpr (kDiagnosticsBuild) {
+            if (PerfLog()) {
+                ResetSearchProfile();
+                ResetApplyMoveProfile();
+            }
+        }
         a = std::chrono::system_clock::now();
         {
             std::atomic<int> next_i(0);
@@ -593,10 +591,12 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             if (search_error) std::rethrow_exception(search_error);
         }
         b = std::chrono::system_clock::now();
-        if (options_.perf_log) {
-            std::cout << "Search: " << std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count() << " msec" << "\n";
-            PrintSearchProfile();
-            PrintApplyMoveProfile();
+        if constexpr (kDiagnosticsBuild) {
+            if (PerfLog()) {
+                std::cout << "Search: " << std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count() << " msec" << "\n";
+                PrintSearchProfile();
+                PrintApplyMoveProfile();
+            }
         }
         
 
@@ -604,7 +604,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
         a = std::chrono::system_clock::now();
         finish_pending();
         b = std::chrono::system_clock::now();
-        if (options_.perf_log) {
+        if (PerfLog()) {
             std::cout << "Wait: " << std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count() << " msec" << "\n";
         }
 
@@ -615,7 +615,9 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             if (static_cast<int>(pending.size()) < nBatchSize) {
                 pending.push_back({queue_create_child_[i], queue_create_child_index_[i], temp_game_states_[i]});
                 // Its leaf will be backed up, which adds a visit to root_action_[i].
-                if (root_explored_[i]) ++root_explore_visits_[root_action_[i]];
+                if constexpr (kSelfPlayBuild || kDiagnosticsBuild) {
+                    if (root_explored_[i]) ++root_explore_visits_[root_action_[i]];
+                }
                 batch_states.push_back(temp_game_states_[i]);
             } else {
                 updateCount(queue_create_child_[i], queue_create_child_index_[i], -1*virtual_loss);
@@ -641,79 +643,107 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // The highest mean win rate among well-tested moves, as dlshogi does: a move
     // needs config::min_visit_fraction of the root's visits and min_visit_ratio
     // of the most-visited move's, so a move can't win on a few lucky outcomes.
-    int pixel_id = search_policy::FinalMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_);
-    if (pixel_id < 0) {
+    int best_id = search_policy::FinalMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_);
+    if (best_id < 0) {
         // Nothing was searched: play the network's favourite legal shot.
-        auto const& prior = root_node->GetPolicyValues();
-        pixel_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
-                                     [&](int a, int b) { return prior[a] < prior[b]; });
+        auto const& prior = root_prior_;
+        best_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
+                                    [&](int a, int b) { return prior[a] < prior[b]; });
+    }
+    // Self-play: early in the end, sometimes another well-tested move nearly as good.
+    int pixel_id = best_id;
+    if constexpr (kSelfPlayBuild) {
+        if (options_.temperature > 0.f && current_game_state.shot < options_.temperature_shots) {
+            int const sampled = search_policy::SampleFinalMove(
+                root_node->ChildVisits(), root_node->ChildSums(), root_explore_visits_, legal_actions_,
+                options_.temperature, options_.temperature_max_drop, noise_gen_);
+            if (sampled >= 0) pixel_id = sampled;
+        }
     }
 
-    if (options_.verbose || recorder_) {
-        ReportSearch(*root_node, policy_value.second[0], pixel_id, count, msec);
+    if constexpr (kSelfPlayBuild || kDiagnosticsBuild) {
+        if (Verbose() || Recording()) {
+            ReportSearch(*root_node, policy_value.second[0], pixel_id, best_id, count, msec);
+        }
     }
 
     return dc::moves::Move(PixelToShot(pixel_id));
 }
 
-void Skip::ReportSearch(UctNode& root, float root_value, int action, int evaluations, long long msec)
+void Skip::ReportSearch(UctNode& root, float root_value, int action, int best_action, int evaluations, long long msec)
 {
-    auto stats = CollectRootStats(root.ChildVisits(), root.ChildSums(), root.GetPolicyValues(), root_explore_visits_);
+    // Compiled only where something can call it, so the limited client links
+    // neither the root statistics nor the recorder.
+    if constexpr (kSelfPlayBuild || kDiagnosticsBuild) {
+        auto stats = CollectRootStats(root.ChildVisits(), root.ChildSums(), root_prior_, root_explore_visits_);
 
-    long long visits = 0;
-    long long explore_visits = 0;
-    double sum = 0.;
-    for (auto const& s : stats) {
-        visits += s.visits;
-        explore_visits += s.explore_visits;
-        sum += static_cast<double>(s.mean_value) * s.visits;
-    }
-    float const search_value = visits > 0 ? static_cast<float>(sum / visits) : root_value;
-
-    if (options_.verbose) {
-        constexpr int kTop = 10;
-        std::ostringstream os;
-        os << std::fixed << std::setprecision(3)
-           << "Root: value " << root_value << " (network) " << search_value << " (search), "
-           << visits << " root visits, " << explore_visits << " forced\n"
-           << "  action  visits  forced   mean  prior   speed   spin  angle\n";
-        for (int i = 0; i < std::min(kTop, static_cast<int>(stats.size())); ++i) {
-            auto const& s = stats[i];
-            auto const shot = PixelToShot(s.action);
-            os << (s.action == action ? "* " : "  ")
-               << std::setw(6) << s.action << std::setw(8) << s.visits << std::setw(8) << s.explore_visits
-               << std::setw(7) << s.mean_value << std::setw(7) << s.prior
-               << std::setw(8) << shot.translational_velocity << std::setw(7) << shot.angular_velocity
-               << std::setw(7) << shot.release_angle << "\n";
+        long long visits = 0;
+        long long explore_visits = 0;
+        double sum = 0.;
+        for (auto const& s : stats) {
+            visits += s.visits;
+            explore_visits += s.explore_visits;
+            sum += static_cast<double>(s.mean_value) * s.visits;
         }
-        // The chosen shot may not be among the most visited (FinalMove picks by value).
-        auto const chosen = std::find_if(stats.begin(), stats.end(),
-                                         [action](RootActionStats const& s) { return s.action == action; });
-        if (chosen == stats.end()) {
-            os << "* " << std::setw(6) << action << " (not searched: the network's choice)\n";
-        } else if (chosen - stats.begin() >= kTop) {
-            os << "* " << std::setw(6) << action << std::setw(8) << chosen->visits << std::setw(8)
-               << chosen->explore_visits << std::setw(7) << chosen->mean_value << std::setw(7) << chosen->prior
-               << "  (rank " << (chosen - stats.begin() + 1) << ")\n";
-        }
-        std::cout << os.str() << std::flush;
-    }
+        float const search_value = visits > 0 ? static_cast<float>(sum / visits) : root_value;
 
-    if (recorder_) {
-        SearchRecord record;
-        record.match_id = options_.match_id;
-        record.build_id = options_.build_id;
-        record.team = team_;
-        record.model = LoadedModelIdentity();
-        record.state = root.GetGameState();
-        record.root_value = root_value;
-        record.search_value = search_value;
-        record.actions = std::move(stats);
-        record.chosen_action = action;
-        record.shot = PixelToShot(action);
-        record.evaluations = evaluations;
-        record.time_ms = msec;
-        recorder_->Write(std::move(record));
+        if (Verbose()) {
+            constexpr int kTop = 10;
+            std::ostringstream os;
+            os << std::fixed << std::setprecision(3)
+               << "Root: value " << root_value << " (network) " << search_value << " (search), "
+               << visits << " root visits, " << explore_visits << " forced\n"
+               << "  action  visits  forced   mean  prior   speed   spin  angle\n";
+            for (int i = 0; i < std::min(kTop, static_cast<int>(stats.size())); ++i) {
+                auto const& s = stats[i];
+                auto const shot = PixelToShot(s.action);
+                os << (s.action == action ? "* " : "  ")
+                   << std::setw(6) << s.action << std::setw(8) << s.visits << std::setw(8) << s.explore_visits
+                   << std::setw(7) << s.mean_value << std::setw(7) << s.prior
+                   << std::setw(8) << shot.translational_velocity << std::setw(7) << shot.angular_velocity
+                   << std::setw(7) << shot.release_angle << "\n";
+            }
+            // The chosen shot may not be among the most visited (FinalMove picks by value).
+            auto const chosen = std::find_if(stats.begin(), stats.end(),
+                                             [action](RootActionStats const& s) { return s.action == action; });
+            if (chosen == stats.end()) {
+                os << "* " << std::setw(6) << action << " (not searched: the network's choice)\n";
+            } else if (chosen - stats.begin() >= kTop) {
+                os << "* " << std::setw(6) << action << std::setw(8) << chosen->visits << std::setw(8)
+                   << chosen->explore_visits << std::setw(7) << chosen->mean_value << std::setw(7) << chosen->prior
+                   << "  (rank " << (chosen - stats.begin() + 1) << ")\n";
+            }
+            std::cout << os.str() << std::flush;
+        }
+
+#ifdef DIGITALCURLING_CLIENT_SELFPLAY
+        if (recorder_) {
+            SearchRecord record;
+            record.match_id = options_.match_id;
+            record.build_id = options_.build_id;
+            record.team = team_;
+            record.model = LoadedModelIdentity();
+            record.state = root.GetGameState();
+            record.root_value = root_value;
+            record.search_value = search_value;
+            record.actions = std::move(stats);
+            record.chosen_action = action;
+            record.best_action = best_action;
+            record.shot = PixelToShot(action);
+            record.evaluations = evaluations;
+            record.time_ms = msec;
+            record.dirichlet_epsilon = options_.dirichlet_epsilon;
+            record.dirichlet_alpha = options_.dirichlet_alpha;
+            record.temperature = options_.temperature;
+            record.temperature_shots = options_.temperature_shots;
+            record.temperature_max_drop = options_.temperature_max_drop;
+            recorder_->Write(std::move(record));
+        }
+#else
+        (void)best_action;
+#endif
+    } else {
+        (void)root; (void)root_value; (void)action; (void)best_action; (void)evaluations; (void)msec;
     }
 }
 

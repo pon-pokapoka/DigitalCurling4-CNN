@@ -79,7 +79,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DLIBTORCH_DIR="$LIBTORCH_DIR" \
-            -DDIGITALCURLING_CLIENT_BUILD_TESTS=ON
+            -DDIGITALCURLING_CLIENT_BUILD_TESTS=ON \
+            -DDIGITALCURLING_CLIENT_SELFPLAY=ON \
+            -DDIGITALCURLING_CLIENT_DIAGNOSTICS=ON
 
       - name: Build
         run: cmake --build build --parallel
@@ -90,6 +92,28 @@ jobs:
 
       - name: Unit tests
         run: ctest --test-dir build --output-on-failure --no-tests=error --parallel 4
+
+      # The tests run with every optional feature built in (above). The limited
+      # client, for tournaments, must also build, and without that code.
+      - name: Build the limited client
+        run: |
+          cmake -S . -B build-limited -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DLIBTORCH_DIR="$LIBTORCH_DIR"
+          cmake --build build-limited --parallel
+
+      - name: The limited client has no optional features
+        run: |
+          set -euo pipefail
+          bin=$(find build-limited/bin -maxdepth 1 -type f -name 'CNNClient_*' | head -n 1)
+          test -n "$bin"
+          if nm -C "$bin" | grep -E 'SearchRecorder|CollectRootStats|MixDirichletNoise|SampleFinalMove'; then
+            echo "::error::the limited client links optional-feature code"; exit 1
+          fi
+          if "$bin" --help | grep -E -- '--(verbose|perf-log|record-dir|dirichlet|temperature)'; then
+            echo "::error::the limited client offers optional-feature flags"; exit 1
+          fi
 
   lint:
     name: Lint (shellcheck, hadolint)

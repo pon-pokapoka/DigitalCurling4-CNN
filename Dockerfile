@@ -83,8 +83,14 @@ COPY src/ src/
 #   --build-arg BUILD_ID=$(git describe --tags --dirty --always)
 # Without it the build ID is "unknown".
 ARG BUILD_ID=""
+# SELFPLAY=ON and DIAGNOSTICS=ON build the optional features (see README,
+# Options); the default, both off, is the limited client, for tournaments.
+ARG SELFPLAY=OFF
+ARG DIAGNOSTICS=OFF
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DDIGITALCURLING_CLIENT_BUILD_ID="${BUILD_ID}" \
+        -DDIGITALCURLING_CLIENT_SELFPLAY="${SELFPLAY}" \
+        -DDIGITALCURLING_CLIENT_DIAGNOSTICS="${DIAGNOSTICS}" \
     && cmake --build build --parallel
 
 # Stage the app. The engine resolves its model as <exe>/../../../src/engine/model,

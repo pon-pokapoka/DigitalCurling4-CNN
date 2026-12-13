@@ -34,6 +34,15 @@ target_link_libraries(${DIGITALCURLING_CLIENT_ENGINE_LIB} PUBLIC digitalcurling:
 if (WIN32)
     target_compile_definitions(${DIGITALCURLING_CLIENT_ENGINE_LIB} PRIVATE WIN32_LEAN_AND_MEAN)
 endif()
+# Optional features: PUBLIC, so the client and the tests see the same build.
+if (DIGITALCURLING_CLIENT_SELFPLAY)
+    target_compile_definitions(${DIGITALCURLING_CLIENT_ENGINE_LIB} PUBLIC DIGITALCURLING_CLIENT_SELFPLAY)
+    message(STATUS "Building with the self-play options")
+endif()
+if (DIGITALCURLING_CLIENT_DIAGNOSTICS)
+    target_compile_definitions(${DIGITALCURLING_CLIENT_ENGINE_LIB} PUBLIC DIGITALCURLING_CLIENT_DIAGNOSTICS)
+    message(STATUS "Building with the diagnostic options")
+endif()
 
 # --- Build client ---
 # sources

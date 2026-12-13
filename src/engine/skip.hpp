@@ -4,6 +4,7 @@
 #ifndef SKIP_HPP
 #define SKIP_HPP
 
+#include <random>
 #include <vector>
 #include <utility>
 
@@ -15,6 +16,7 @@
 #include "worker_thread.hpp"
 #include "engine_options.hpp"
 #include "search_record.hpp"
+#include "build_features.hpp"
 
 namespace dc = digitalcurling;
 
@@ -77,16 +79,46 @@ class Skip
         int kShotPerEnd_;
 
         EngineOptions options_;
+#ifdef DIGITALCURLING_CLIENT_SELFPLAY
+        // A member can't be compiled out with `if constexpr`, so this is an #ifdef:
+        // without it the limited client doesn't link the recorder at all.
         std::unique_ptr<SearchRecorder> recorder_; // set when options_.record_dir is
+#endif
+
+        // The optional features as this build and the options have them: always
+        // false where the build leaves the feature out (build_features.hpp).
+        bool Verbose() const
+        {
+            if constexpr (kDiagnosticsBuild) return options_.verbose; else return false;
+        }
+        bool PerfLog() const
+        {
+            if constexpr (kDiagnosticsBuild) return options_.perf_log; else return false;
+        }
+        bool Recording() const
+        {
+#ifdef DIGITALCURLING_CLIENT_SELFPLAY
+            return recorder_ != nullptr;
+#else
+            return false;
+#endif
+        }
 
         // Per descent k: the root shot it took and whether forced exploration
-        // chose it, so forced visits can be counted apart for the records.
+        // chose it, so forced visits can be counted apart for the records, the
+        // verbose summary and temperature sampling.
         std::array<int, nLoop> root_action_;
         std::array<bool, nLoop> root_explored_;
         std::vector<int> root_explore_visits_; // per action, this search
 
-        // Verbose summary and the record of the search that chose `action`.
-        void ReportSearch(UctNode& root, float root_value, int action,
+        // The network's root prior before any Dirichlet noise, for the records
+        // (training targets are built on the network's own policy) and the summary.
+        std::vector<float> root_prior_;
+        std::mt19937 noise_gen_;
+
+        // Verbose summary and the record of the search that chose `action`
+        // (`best_action` unless temperature sampling picked another).
+        void ReportSearch(UctNode& root, float root_value, int action, int best_action,
                           int evaluations, long long msec);
 
         // Evaluates the search's batches. Declared last, so it is joined before

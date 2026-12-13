@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "apply_move.hpp"
+#include "profile.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -29,13 +30,6 @@ struct ApplyMoveProfile {
 };
 
 ApplyMoveProfile g_apply_move_profile;
-
-inline void AddNs(std::atomic<long long>& target, std::chrono::steady_clock::time_point begin, std::chrono::steady_clock::time_point end) {
-    target.fetch_add(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count(),
-        std::memory_order_relaxed
-    );
-}
 
 ISimulator::AllStones ConvertToSimulatorStones(StoneCoordinate const& stones) {
     ISimulator::AllStones all_stones;
@@ -170,6 +164,8 @@ void FinalizeEnd(GameSetting const& game_setting, GameState& game_state) {
 
 namespace digitalcurling::client {
 
+// Only the diagnostics build calls these (--perf-log), so only it defines them.
+#ifdef DIGITALCURLING_CLIENT_DIAGNOSTICS
 void ResetApplyMoveProfile() {
     g_apply_move_profile.calls.store(0, std::memory_order_relaxed);
     g_apply_move_profile.total_ns.store(0, std::memory_order_relaxed);
@@ -213,6 +209,7 @@ void PrintApplyMoveProfile() {
         << " validate=" << to_ms(validate_update_ns) << "ms(" << pct(validate_update_ns) << "%)"
         << std::endl;
 }
+#endif
 
 GameState ApplyMove(
     GameRule const& game_rule,
@@ -223,18 +220,18 @@ GameState ApplyMove(
     Move const& move,
     std::chrono::milliseconds time_limit
 ) {
-    auto total_begin = std::chrono::steady_clock::now();
-    g_apply_move_profile.calls.fetch_add(1, std::memory_order_relaxed);
+    auto const total_begin = profile::Now();
+    profile::Count(g_apply_move_profile.calls, 1);
 
     if (game_state.IsGameOver()) {
-        AddNs(g_apply_move_profile.total_ns, total_begin, std::chrono::steady_clock::now());
+        profile::AddSince(g_apply_move_profile.total_ns, total_begin);
         return game_state;
     }
 
     // Handle Concede
     if (std::holds_alternative<Concede>(move)) {
         game_state.game_result = GameResult{GetOpponentTeam(game_state.GetNextTeam()), GameResult::Reason::kConcede};
-        AddNs(g_apply_move_profile.total_ns, total_begin, std::chrono::steady_clock::now());
+        profile::AddSince(g_apply_move_profile.total_ns, total_begin);
         return game_state;
     }
 
@@ -243,17 +240,17 @@ GameState ApplyMove(
     StoneCoordinate before_stones = game_state.stones;
 
     const Shot& requested_shot = std::get<Shot>(move);
-    auto play_begin = std::chrono::steady_clock::now();
+    auto const play_begin = profile::Now();
     Shot const played_shot = player.Play(requested_shot);
-    AddNs(g_apply_move_profile.play_ns, play_begin, std::chrono::steady_clock::now());
+    profile::AddSince(g_apply_move_profile.play_ns, play_begin);
 
-    auto to_sim_begin = std::chrono::steady_clock::now();
+    auto const to_sim_begin = profile::Now();
     ISimulator::AllStones all_stones = ConvertToSimulatorStones(before_stones);
-    AddNs(g_apply_move_profile.convert_to_sim_ns, to_sim_begin, std::chrono::steady_clock::now());
+    profile::AddSince(g_apply_move_profile.convert_to_sim_ns, to_sim_begin);
 
-    auto set_begin = std::chrono::steady_clock::now();
+    auto const set_begin = profile::Now();
     simulator.SetStones(all_stones);
-    AddNs(g_apply_move_profile.set_stones_ns, set_begin, std::chrono::steady_clock::now());
+    profile::AddSince(g_apply_move_profile.set_stones_ns, set_begin);
 
     // Set the moving stone's initial position, velocity and angular velocity
     std::uint8_t stone_idx = shot_in_end / 2;
@@ -265,15 +262,15 @@ GameState ApplyMove(
             played_shot.ToVector2(),
             played_shot.angular_velocity
         );
-        auto set_begin2 = std::chrono::steady_clock::now();
+        auto const set_begin2 = profile::Now();
         simulator.SetStones(all_stones);
-        AddNs(g_apply_move_profile.set_stones_ns, set_begin2, std::chrono::steady_clock::now());
+        profile::AddSince(g_apply_move_profile.set_stones_ns, set_begin2);
     }
 
     // Simulate until all stones stop.
     // Keep simulator state sane by removing stones that left the valid sheet area,
     // matching the behavior of client_helpers::SimulateFull.
-    auto step_begin = std::chrono::steady_clock::now();
+    auto const step_begin = profile::Now();
     long long local_step_calls = 0;
     do {
         simulator.Step();
@@ -293,8 +290,8 @@ GameState ApplyMove(
         }
     }
     while (!simulator.AreAllStonesStopped());
-    AddNs(g_apply_move_profile.step_loop_ns, step_begin, std::chrono::steady_clock::now());
-    g_apply_move_profile.step_calls.fetch_add(local_step_calls, std::memory_order_relaxed);
+    profile::AddSince(g_apply_move_profile.step_loop_ns, step_begin);
+    profile::Count(g_apply_move_profile.step_calls, local_step_calls);
 
     // すべてのストーンが停止した後，プレイエリア外のストーンを除外
     {
@@ -311,11 +308,11 @@ GameState ApplyMove(
         }
     }
 
-    auto get_back_begin = std::chrono::steady_clock::now();
+    auto const get_back_begin = profile::Now();
     StoneCoordinate simulated_stones = ConvertToStoneCoordinate(simulator.GetStones());
-    AddNs(g_apply_move_profile.get_convert_back_ns, get_back_begin, std::chrono::steady_clock::now());
+    profile::AddSince(g_apply_move_profile.get_convert_back_ns, get_back_begin);
 
-    auto validate_begin = std::chrono::steady_clock::now();
+    auto const validate_begin = profile::Now();
     game_state.stones = ValidateShot(game_rule, shot_in_end, deliver_team, before_stones, simulated_stones)
         ? simulated_stones
         : before_stones;
@@ -329,8 +326,8 @@ GameState ApplyMove(
         game_state.shot = static_cast<std::uint8_t>(shot_in_end + 1);
     }
 
-    AddNs(g_apply_move_profile.validate_update_ns, validate_begin, std::chrono::steady_clock::now());
-    AddNs(g_apply_move_profile.total_ns, total_begin, std::chrono::steady_clock::now());
+    profile::AddSince(g_apply_move_profile.validate_update_ns, validate_begin);
+    profile::AddSince(g_apply_move_profile.total_ns, total_begin);
 
     return game_state;
 }
