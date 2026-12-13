@@ -19,27 +19,13 @@
 
 #include "digitalcurling/digitalcurling.hpp"
 #include "model_identity.hpp"
+#include "root_stats.hpp"
 #include "worker_thread.hpp"
 
 namespace digitalcurling::client {
 
 // Bumped when a field changes meaning or is removed, so readers can tell.
 constexpr int kSearchRecordVersion = 1;
-
-struct RootActionStats {
-    int action = 0;          // index into the policy grid
-    int visits = 0;          // all visits, including forced exploration
-    int explore_visits = 0;  // the part of `visits` from forced root exploration
-    float mean_value = 0.f;  // mean win probability of the searching team
-    float prior = 0.f;       // the network's policy for this shot, before any root noise
-};
-
-// The root's visited shots, most-visited first (ties by action). Read once the
-// search has stopped. `explore_visits` may be empty (counted as 0).
-std::vector<RootActionStats> CollectRootStats(std::vector<std::atomic<int>> const& visits,
-                                              std::vector<std::atomic<float>> const& sums,
-                                              std::vector<float> const& prior,
-                                              std::vector<int> const& explore_visits);
 
 struct SearchRecord {
     std::string match_id;

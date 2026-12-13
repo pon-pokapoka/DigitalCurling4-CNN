@@ -107,15 +107,21 @@ docker run --rm --gpus all \
 | `--auth-pw` | `DC_AUTH_PW` | Basic authentication password. | `password` |
 | `--plugin-dir` | | Directory to load plugins from. | `./plugins` |
 | | `DC_CLIENT_THREADS` | Number of search threads. | all CPUs of the host |
-| | `DC_TEAM_NAME_FULL` | `1`: add the build ID and the model and win table hashes to the team name sent to the server. For internal servers. | unset (short name) |
-| `--verbose` | `DC_VERBOSE` | After each search, print the ten most-visited shots with their visits, mean values and priors. | off |
-| `--perf-log` | `DC_PERF_LOG` | Print the search loop's timings every batch. For profiling: it prints many lines per shot. | off |
-| `--record-dir` | `DC_RECORD_DIR` | Write a record of each search to this directory, for training (see [Search records](#search-records)). | unset (no records) |
-| `--dirichlet-epsilon` | `DC_DIRICHLET_EPSILON` | Self-play exploration: weight of the Dirichlet noise mixed into the root prior of every search, as in AlphaGo Zero (0.25 there). Not for tournaments. | 0 (off) |
-| `--dirichlet-alpha` | `DC_DIRICHLET_ALPHA` | Concentration of that noise: about 10 / legal shots; smaller puts it on fewer shots. | 0.016 |
-| `--temperature` | `DC_TEMPERATURE` | Self-play exploration: sample the move with weight (own visits)^(1/temperature) instead of playing the best, among moves the search tested enough. Not for tournaments. | 0 (off) |
-| `--temperature-shots` | `DC_TEMPERATURE_SHOTS` | Sample only on the first this many shots of each end. | 4 |
-| `--temperature-max-drop` | `DC_TEMPERATURE_MAX_DROP` | Sample only among moves at most this much win probability below the best, so a sampled move is never clearly worse. | 0.03 |
+| | `DC_TEAM_NAME_FULL` | *Self-play build.* `1`: add the build ID and the model and win table hashes to the team name sent to the server. For internal servers. | unset (short name) |
+| `--verbose` | `DC_VERBOSE` | *Diagnostics build.* After each search, print the ten most-visited shots with their visits, mean values and priors. | off |
+| `--perf-log` | `DC_PERF_LOG` | *Diagnostics build.* Print the search loop's timings every batch. For profiling: it prints many lines per shot. | off |
+| `--record-dir` | `DC_RECORD_DIR` | *Self-play build.* Write a record of each search to this directory, for training (see [Search records](#search-records)). | unset (no records) |
+| `--dirichlet-epsilon` | `DC_DIRICHLET_EPSILON` | *Self-play build.* Weight of the Dirichlet noise mixed into the root prior of every search, as in AlphaGo Zero (0.25 there). | 0 (off) |
+| `--dirichlet-alpha` | `DC_DIRICHLET_ALPHA` | *Self-play build.* Concentration of that noise: about 10 / legal shots; smaller puts it on fewer shots. | 0.016 |
+| `--temperature` | `DC_TEMPERATURE` | *Self-play build.* Sample the move with weight (own visits)^(1/temperature) instead of playing the best, among moves the search tested enough. | 0 (off) |
+| `--temperature-shots` | `DC_TEMPERATURE_SHOTS` | *Self-play build.* Sample only on the first this many shots of each end. | 4 |
+| `--temperature-max-drop` | `DC_TEMPERATURE_MAX_DROP` | *Self-play build.* Sample only among moves at most this much win probability below the best, so a sampled move is never clearly worse. | 0.03 |
+
+Options marked *Self-play build* or *Diagnostics build* exist only in a client built with that feature:
+`-DDIGITALCURLING_CLIENT_SELFPLAY=ON` and `-DDIGITALCURLING_CLIENT_DIAGNOSTICS=ON` (Docker: `--build-arg
+SELFPLAY=ON`, `--build-arg DIAGNOSTICS=ON`). The default build, with neither, is the limited client for
+tournaments and releases: it rejects those flags, ignores their environment variables, and leaves their
+code out of the binary. `--version` adds `, self-play` and `, diagnostics` for the features built in.
 
 `--host` and `--id` are required to start the client. Every option can also be set with its environment
 variable; when both are given, the argument wins. A password passed in `DC_AUTH_PW` doesn't appear in the
@@ -174,6 +180,10 @@ cd build
 cmake -DCMAKE_BUILD_TYPE=Release ..
 cmake --build . --config Release
 ```
+
+This builds the limited client, for tournaments. Add `-DDIGITALCURLING_CLIENT_SELFPLAY=ON` for the
+self-play options and `-DDIGITALCURLING_CLIENT_DIAGNOSTICS=ON` for the debugging output of
+[Options](#options); the dev container configures both.
 
 ## Docker and dev container
 

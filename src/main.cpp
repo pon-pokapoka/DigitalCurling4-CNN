@@ -9,6 +9,7 @@
 #include "digitalcurling/client/client_factory.hpp"
 #include "digitalcurling/client/client_base.hpp"
 #include "digitalcurling/client/i_thinking_engine.hpp"
+#include "engine/build_features.hpp"
 #include "build_id.hpp"
 #include "engine/engine_options.hpp"
 
@@ -33,7 +34,10 @@ int main(int argc, char const* argv[])
     // (a build from a source download has no git history).
     const std::string app_text = "Digital Curling Client: " + std::string(CLIENT_NAME)
         + " " + DIGITALCURLING_CLIENT_VERSION_STRING
-        + " (build " + DIGITALCURLING_CLIENT_BUILD_ID + ")";
+        + " (build " + DIGITALCURLING_CLIENT_BUILD_ID
+        + (kSelfPlayBuild ? ", self-play" : "")
+        + (kDiagnosticsBuild ? ", diagnostics" : "")
+        + ")";
 
     CLI::App app{app_text};
     app.set_version_flag("-v,--version",
@@ -55,31 +59,37 @@ int main(int argc, char const* argv[])
     app.add_option("--auth-id", auth_id, "The authentication ID")->default_str("user")->force_callback()->envname("DC_AUTH_ID");
     app.add_option("--auth-pw", auth_pw, "The authentication password")->default_str("password")->force_callback()->envname("DC_AUTH_PW");
 
-    // Diagnostics, off by default. A flag's variable takes 1 or true.
+    // Optional features, each off by default and only in a build that has it
+    // (build_features.hpp): without the build switch nothing can turn them on.
+    // A flag's variable takes 1 or true.
     EngineOptions engine_options;
     std::string record_dir;
-    app.add_flag("--verbose", engine_options.verbose,
-        "Print the most-visited shots of each search, with their visits, values and priors")->envname("DC_VERBOSE");
-    app.add_flag("--perf-log", engine_options.perf_log,
-        "Print the search loop's timings every batch (for profiling)")->envname("DC_PERF_LOG");
-    app.add_option("--record-dir", record_dir,
-        "Write each search's root visit counts and values to this directory, one JSON Lines file per match and team")
-        ->envname("DC_RECORD_DIR");
-    app.add_option("--dirichlet-epsilon", engine_options.dirichlet_epsilon,
-        "Self-play: weight of the Dirichlet noise mixed into the root prior of every search (0: off)")
-        ->check(CLI::Range(0.f, 1.f))->envname("DC_DIRICHLET_EPSILON");
-    app.add_option("--dirichlet-alpha", engine_options.dirichlet_alpha,
-        "Self-play: concentration of that noise; smaller puts it on fewer shots")
-        ->check(CLI::PositiveNumber)->envname("DC_DIRICHLET_ALPHA");
-    app.add_option("--temperature", engine_options.temperature,
-        "Self-play: sample the move from the search's visits at this temperature (0: off, always the best)")
-        ->check(CLI::NonNegativeNumber)->envname("DC_TEMPERATURE");
-    app.add_option("--temperature-shots", engine_options.temperature_shots,
-        "Self-play: sample only on the first this many shots of each end")
-        ->check(CLI::Range(0, 16))->envname("DC_TEMPERATURE_SHOTS");
-    app.add_option("--temperature-max-drop", engine_options.temperature_max_drop,
-        "Self-play: sample only among moves at most this much win probability below the best")
-        ->check(CLI::Range(0.f, 1.f))->envname("DC_TEMPERATURE_MAX_DROP");
+    if constexpr (kDiagnosticsBuild) {
+        app.add_flag("--verbose", engine_options.verbose,
+            "Print the most-visited shots of each search, with their visits, values and priors")->envname("DC_VERBOSE");
+        app.add_flag("--perf-log", engine_options.perf_log,
+            "Print the search loop's timings every batch (for profiling)")->envname("DC_PERF_LOG");
+    }
+    if constexpr (kSelfPlayBuild) {
+        app.add_option("--record-dir", record_dir,
+            "Write each search's root visit counts and values to this directory, one JSON Lines file per match and team")
+            ->envname("DC_RECORD_DIR");
+        app.add_option("--dirichlet-epsilon", engine_options.dirichlet_epsilon,
+            "Self-play: weight of the Dirichlet noise mixed into the root prior of every search (0: off)")
+            ->check(CLI::Range(0.f, 1.f))->envname("DC_DIRICHLET_EPSILON");
+        app.add_option("--dirichlet-alpha", engine_options.dirichlet_alpha,
+            "Self-play: concentration of that noise; smaller puts it on fewer shots")
+            ->check(CLI::PositiveNumber)->envname("DC_DIRICHLET_ALPHA");
+        app.add_option("--temperature", engine_options.temperature,
+            "Self-play: sample the move from the search's visits at this temperature (0: off, always the best)")
+            ->check(CLI::NonNegativeNumber)->envname("DC_TEMPERATURE");
+        app.add_option("--temperature-shots", engine_options.temperature_shots,
+            "Self-play: sample only on the first this many shots of each end")
+            ->check(CLI::Range(0, 16))->envname("DC_TEMPERATURE_SHOTS");
+        app.add_option("--temperature-max-drop", engine_options.temperature_max_drop,
+            "Self-play: sample only among moves at most this much win probability below the best")
+            ->check(CLI::Range(0.f, 1.f))->envname("DC_TEMPERATURE_MAX_DROP");
+    }
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
     std::string plugin_dir;

@@ -16,6 +16,7 @@ using namespace digitalcurling::simulators;
 
 namespace digitalcurling::client {
 
+// The perf log's ApplyMove timings: defined in diagnostics builds only.
 void ResetApplyMoveProfile();
 void PrintApplyMoveProfile();
 

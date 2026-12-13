@@ -37,6 +37,13 @@ option(DIGITALCURLING_CLIENT_BUILD_STANDARD_CLIENT "Enable support for standard 
 option(DIGITALCURLING_CLIENT_BUILD_MIXED_CLIENT "Enable support for mixed client" ON)
 option(DIGITALCURLING_CLIENT_BUILD_MIXED_DOUBLES_CLIENT "Enable support for mixed doubles client" ON)
 option(DIGITALCURLING_CLIENT_BUILD_TESTS "Build unit tests (GoogleTest)" OFF)
+# Optional features (src/engine/build_features.hpp). Both off is the limited
+# client, for tournaments and releases: it has no way to turn either on.
+#   SELFPLAY: exploration (Dirichlet noise, temperature sampling), search records
+#             and the full team name, for self-play.
+#   DIAGNOSTICS: verbose search summaries, the perf log and its timers, for debugging.
+option(DIGITALCURLING_CLIENT_SELFPLAY "Build the self-play options" OFF)
+option(DIGITALCURLING_CLIENT_DIAGNOSTICS "Build the debugging output options" OFF)
 
 if (DIGITALCURLING_CLIENT_BUILD_TESTS)
     enable_testing()
