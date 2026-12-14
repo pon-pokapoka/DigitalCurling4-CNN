@@ -119,7 +119,6 @@ Skip::Skip(EngineOptions options) : module_(),
 game_setting_(),
 simulators_(),
 players_(),
-limit_(),
 win_table_(),
 device_(torch::kCPU),
 dtype_(torch::kBFloat16),
@@ -262,9 +261,6 @@ void Skip::OnInit(
 
     dc::GameState temp_game_state(game_setting_);
 
-    // 考慮時間制限
-    // ショット数で等分するが、超過分を考慮して0.9倍しておく
-    limit_ = std::chrono::milliseconds(static_cast<long long>(game_setting_.thinking_time[team_].count() * 0.9 / (kShotPerEnd_) / game_setting_.max_end));
 
 #ifdef DIGITALCURLING_CLIENT_SELFPLAY
     if (recorder_) {
@@ -474,6 +470,23 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // The previous shot's cleanup normally finished during the opponent's turn.
     if (cleanup_.valid()) cleanup_.get();
 
+    // This shot's search time, from the clock left and the shots still to play on
+    // it: the standard ends share one clock, the extra ends another.
+    int const end = static_cast<int>(game_state.end);
+    int const max_end = static_cast<int>(game_setting_.max_end);
+    int const per_end = static_cast<int>(kShotPerEnd_);
+    bool const extra_end = end >= max_end;
+    int const shots_left = (extra_end ? 0 : (max_end - end - 1) * per_end) + per_end - game_state.shot / 2;
+    auto const limit = shot_budget_.Next(
+        std::chrono::duration_cast<ShotBudget::Duration>(game_state.thinking_time_remaining[team_]),
+        shots_left, extra_end ? 1 : 0);
+    if (Verbose()) {
+        std::cout << "Search budget: " << std::chrono::duration_cast<std::chrono::milliseconds>(limit).count()
+                  << " msec (" << shots_left << " shots left, overhead "
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(shot_budget_.Overhead()).count()
+                  << " msec)" << std::endl;
+    }
+
     // A search that failed on the previous shot may have left these set.
     queue_evaluate_.clear();
     flag_create_child_.fill(false);
@@ -553,7 +566,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     auto b = std::chrono::system_clock::now();
     int iterations = 0;
     auto elapsed = [&]() { return std::chrono::duration_cast<SearchClock::Duration>(now - start); };
-    while (search_clock_.StartNext(elapsed(), limit_, iterations)) {
+    while (search_clock_.StartNext(elapsed(), limit, iterations)) {
         auto const iteration_start = std::chrono::system_clock::now();
         if constexpr (kDiagnosticsBuild) {
             if (PerfLog()) {
@@ -642,8 +655,9 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     {
         auto const wait_start = std::chrono::system_clock::now();
         finish_pending();
-        search_clock_.RecordFinalWait(
-            std::chrono::duration_cast<SearchClock::Duration>(std::chrono::system_clock::now() - wait_start));
+        auto const searched = std::chrono::system_clock::now();
+        search_clock_.RecordFinalWait(std::chrono::duration_cast<SearchClock::Duration>(searched - wait_start));
+        shot_budget_.Finished(std::chrono::duration_cast<ShotBudget::Duration>(searched - start));
     }
 
     auto msec = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();

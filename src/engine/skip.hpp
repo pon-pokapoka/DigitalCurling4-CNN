@@ -59,8 +59,8 @@ class Skip
         std::unique_ptr<simulators::ISimulator> simulator_;
         std::array<std::unique_ptr<dc::players::IPlayer>, 4> players_;
         std::vector<std::array<std::unique_ptr<dc::players::IPlayer>, 4>> players_pool_;
-        std::chrono::milliseconds limit_;
-        SearchClock search_clock_; // when to stop each search (search_clock.hpp)
+        ShotBudget shot_budget_;   // how long each search may run (search_clock.hpp)
+        SearchClock search_clock_; // when to stop it
         std::vector<std::vector<double>> win_table_;
         torch::Device device_;
 

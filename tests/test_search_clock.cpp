@@ -6,6 +6,7 @@
 #include "engine/search_clock.hpp"
 
 using digitalcurling::client::SearchClock;
+using digitalcurling::client::ShotBudget;
 using std::chrono::milliseconds;
 
 TEST(SearchClock, AlwaysOneIteration)
@@ -43,4 +44,60 @@ TEST(SearchClock, RunningMean)
     double const ms = std::chrono::duration<double, std::milli>(clock.ExpectedIteration()).count();
     EXPECT_NEAR(ms, 40.0, 0.01);
     EXPECT_EQ(clock.ExpectedFinalWait(), SearchClock::Duration::zero());
+}
+
+namespace {
+double Ms(ShotBudget::Duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
+}  // namespace
+
+TEST(ShotBudget, FirstShotAssumesTheInitialOverhead)
+{
+    ShotBudget budget;
+    // 43.8 s for 80 shots: 547.5 ms each, less 250 ms overhead and a 5 ms + 2% margin.
+    EXPECT_NEAR(Ms(budget.Next(milliseconds(43800), 80, 0)), 547.5 - 250 - 5 - 10.95, 0.01);
+}
+
+TEST(ShotBudget, MeasuresTheOverheadFromTheClock)
+{
+    ShotBudget budget;
+    budget.Next(milliseconds(43800), 80, 0);
+    budget.Finished(milliseconds(300));
+    // The clock lost 480 ms, 300 of them searching: 180 ms overhead.
+    auto const next = budget.Next(milliseconds(43320), 79, 0);
+    EXPECT_NEAR(Ms(budget.Overhead()), 180, 0.01);
+    double const share = 43320.0 / 79;
+    EXPECT_NEAR(Ms(next), share - 180 - 5 - share / 50, 0.01);
+    // Later measurements move it a quarter of the way.
+    budget.Finished(milliseconds(300));
+    budget.Next(milliseconds(42800), 78, 0);  // lost 520 ms: 220 overhead
+    EXPECT_NEAR(Ms(budget.Overhead()), 190, 0.01);
+}
+
+TEST(ShotBudget, NoMeasurementAcrossClocks)
+{
+    ShotBudget budget;
+    budget.Next(milliseconds(1000), 1, 0);
+    budget.Finished(milliseconds(300));
+    // The extra ends' clock: its 21.9 s say nothing about the last shot's overhead.
+    budget.Next(milliseconds(21900), 8, 1);
+    EXPECT_EQ(budget.Overhead(), ShotBudget::kInitialOverhead);
+}
+
+TEST(ShotBudget, ALongShotIsMadeUpByTheNextOnes)
+{
+    ShotBudget budget;
+    budget.Next(milliseconds(10000), 10, 0);
+    budget.Finished(milliseconds(800));
+    auto const after_long = budget.Next(milliseconds(9000), 9, 0);  // 200 ms overhead
+    budget.Finished(milliseconds(500));
+    auto const on_time = budget.Next(milliseconds(8300), 8, 0);  // 200 ms overhead again
+    EXPECT_LT(Ms(after_long), 1000 - 200);
+    EXPECT_GT(Ms(on_time), Ms(after_long));
+}
+
+TEST(ShotBudget, NeverNegative)
+{
+    ShotBudget budget;
+    EXPECT_EQ(budget.Next(milliseconds(100), 8, 0), ShotBudget::Duration::zero());
+    EXPECT_EQ(budget.Next(milliseconds(0), 0, 0), ShotBudget::Duration::zero());
 }
