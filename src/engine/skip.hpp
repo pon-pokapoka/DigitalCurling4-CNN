@@ -123,9 +123,13 @@ class Skip
         void ReportSearch(UctNode& root, float root_value, int action, int best_action,
                           int evaluations, long long msec);
 
-        // Evaluates the search's batches. Declared last, so it is joined before
-        // the model and the other members it uses are destroyed.
+        // Evaluates the search's batches. Declared after the model and the other
+        // members it uses, so it is joined before they are destroyed.
         WorkerThread eval_worker_;
+        // Frees the last search's tree and empties the GPU cache after the move is
+        // returned, so neither is on this team's clock; the next shot waits for it.
+        WorkerThread cleanup_worker_;
+        std::future<void> cleanup_;
 
 };
 

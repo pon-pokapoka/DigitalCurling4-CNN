@@ -471,6 +471,9 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // TODO AIを作る際はここを編集してください
     auto start = std::chrono::system_clock::now();
 
+    // The previous shot's cleanup normally finished during the opponent's turn.
+    if (cleanup_.valid()) cleanup_.get();
+
     // A search that failed on the previous shot may have left these set.
     queue_evaluate_.clear();
     flag_create_child_.fill(false);
@@ -643,9 +646,6 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             std::chrono::duration_cast<SearchClock::Duration>(std::chrono::system_clock::now() - wait_start));
     }
 
-    // GPUのキャッシュをクリア
-    if (device_.is_cuda()) at::accelerator::emptyCache();
-
     auto msec = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
     std::cout << count << "  " << root_node->GetVisitCount() << " simulations in " << msec << " msec" << std::endl;
 
@@ -676,6 +676,12 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             ReportSearch(*root_node, policy_value.second[0], pixel_id, best_id, count, msec);
         }
     }
+
+    // Off the clock: free the tree and clear the GPU cache once the move is sent.
+    cleanup_ = cleanup_worker_.Submit([tree = std::move(root_node), cuda = device_.is_cuda()]() mutable {
+        tree.reset();
+        if (cuda) at::accelerator::emptyCache();
+    });
 
     return dc::moves::Move(PixelToShot(pixel_id));
 }
