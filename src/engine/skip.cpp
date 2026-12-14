@@ -119,7 +119,6 @@ Skip::Skip(EngineOptions options) : module_(),
 game_setting_(),
 simulators_(),
 players_(),
-limit_(),
 win_table_(),
 device_(torch::kCPU),
 dtype_(torch::kBFloat16),
@@ -262,9 +261,6 @@ void Skip::OnInit(
 
     dc::GameState temp_game_state(game_setting_);
 
-    // 考慮時間制限
-    // ショット数で等分するが、超過分を考慮して0.9倍しておく
-    limit_ = std::chrono::milliseconds(static_cast<long long>(game_setting_.thinking_time[team_].count() * 0.9 / (kShotPerEnd_) / game_setting_.max_end));
 
 #ifdef DIGITALCURLING_CLIENT_SELFPLAY
     if (recorder_) {
@@ -471,6 +467,26 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // TODO AIを作る際はここを編集してください
     auto start = std::chrono::system_clock::now();
 
+    // The previous shot's cleanup normally finished during the opponent's turn.
+    if (cleanup_.valid()) cleanup_.get();
+
+    // This shot's search time, from the clock left and the shots still to play on
+    // it: the standard ends share one clock, the extra ends another.
+    int const end = static_cast<int>(game_state.end);
+    int const max_end = static_cast<int>(game_setting_.max_end);
+    int const per_end = static_cast<int>(kShotPerEnd_);
+    bool const extra_end = end >= max_end;
+    int const shots_left = (extra_end ? 0 : (max_end - end - 1) * per_end) + per_end - game_state.shot / 2;
+    auto const limit = shot_budget_.Next(
+        std::chrono::duration_cast<ShotBudget::Duration>(game_state.thinking_time_remaining[team_]),
+        shots_left, extra_end ? 1 : 0);
+    if (Verbose()) {
+        std::cout << "Search budget: " << std::chrono::duration_cast<std::chrono::milliseconds>(limit).count()
+                  << " msec (" << shots_left << " shots left, overhead "
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(shot_budget_.Overhead()).count()
+                  << " msec)" << std::endl;
+    }
+
     // A search that failed on the previous shot may have left these set.
     queue_evaluate_.clear();
     flag_create_child_.fill(false);
@@ -548,7 +564,10 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     auto now = std::chrono::system_clock::now();
     auto a = std::chrono::system_clock::now();
     auto b = std::chrono::system_clock::now();
-    while ((now - start < limit_)){
+    int iterations = 0;
+    auto elapsed = [&]() { return std::chrono::duration_cast<SearchClock::Duration>(now - start); };
+    while (search_clock_.StartNext(elapsed(), limit, iterations)) {
+        auto const iteration_start = std::chrono::system_clock::now();
         if constexpr (kDiagnosticsBuild) {
             if (PerfLog()) {
                 ResetSearchProfile();
@@ -630,11 +649,16 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
         });
 
         now = std::chrono::system_clock::now();
+        search_clock_.RecordIteration(std::chrono::duration_cast<SearchClock::Duration>(now - iteration_start));
+        ++iterations;
     }
-    finish_pending();
-
-    // GPUのキャッシュをクリア
-    if (device_.is_cuda()) at::accelerator::emptyCache();
+    {
+        auto const wait_start = std::chrono::system_clock::now();
+        finish_pending();
+        auto const searched = std::chrono::system_clock::now();
+        search_clock_.RecordFinalWait(std::chrono::duration_cast<SearchClock::Duration>(searched - wait_start));
+        shot_budget_.Finished(std::chrono::duration_cast<ShotBudget::Duration>(searched - start));
+    }
 
     auto msec = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
     std::cout << count << "  " << root_node->GetVisitCount() << " simulations in " << msec << " msec" << std::endl;
@@ -666,6 +690,12 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             ReportSearch(*root_node, policy_value.second[0], pixel_id, best_id, count, msec);
         }
     }
+
+    // Off the clock: free the tree and clear the GPU cache once the move is sent.
+    cleanup_ = cleanup_worker_.Submit([tree = std::move(root_node), cuda = device_.is_cuda()]() mutable {
+        tree.reset();
+        if (cuda) at::accelerator::emptyCache();
+    });
 
     return dc::moves::Move(PixelToShot(pixel_id));
 }

@@ -240,10 +240,16 @@ StateUpdateEventData ClientBase::ParseStateUpdateEventData(httplib::sse::SSEMess
     }
 
     GameState state;
-    state.end = std::min(json.at("end_number").get<std::uint8_t>(), max_end_);
+    auto const end_number = json.at("end_number").get<std::uint8_t>();
+    state.end = std::min(end_number, max_end_);
+    // Extra ends run on a clock of their own (one for all of them): report that
+    // one there, as the engine budgets its searches from it.
+    bool const extra_end = end_number >= max_end_ && json.contains("first_team_extra_end_remaining_time");
+    char const* const first_time = extra_end ? "first_team_extra_end_remaining_time" : "first_team_remaining_time";
+    char const* const second_time = extra_end ? "second_team_extra_end_remaining_time" : "second_team_remaining_time";
     state.thinking_time_remaining = {
-        RemainingTimeFromSeconds(json.at("first_team_remaining_time").get<double>()),
-        RemainingTimeFromSeconds(json.at("second_team_remaining_time").get<double>())
+        RemainingTimeFromSeconds(json.at(first_time).get<double>()),
+        RemainingTimeFromSeconds(json.at(second_time).get<double>())
     };
 
     auto j_scores = json.at("score").get<TeamValue<std::vector<std::uint8_t>>>();

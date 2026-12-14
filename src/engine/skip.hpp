@@ -17,6 +17,7 @@
 #include "engine_options.hpp"
 #include "search_record.hpp"
 #include "build_features.hpp"
+#include "search_clock.hpp"
 
 namespace dc = digitalcurling;
 
@@ -58,7 +59,8 @@ class Skip
         std::unique_ptr<simulators::ISimulator> simulator_;
         std::array<std::unique_ptr<dc::players::IPlayer>, 4> players_;
         std::vector<std::array<std::unique_ptr<dc::players::IPlayer>, 4>> players_pool_;
-        std::chrono::milliseconds limit_;
+        ShotBudget shot_budget_;   // how long each search may run (search_clock.hpp)
+        SearchClock search_clock_; // when to stop it
         std::vector<std::vector<double>> win_table_;
         torch::Device device_;
 
@@ -121,9 +123,13 @@ class Skip
         void ReportSearch(UctNode& root, float root_value, int action, int best_action,
                           int evaluations, long long msec);
 
-        // Evaluates the search's batches. Declared last, so it is joined before
-        // the model and the other members it uses are destroyed.
+        // Evaluates the search's batches. Declared after the model and the other
+        // members it uses, so it is joined before they are destroyed.
         WorkerThread eval_worker_;
+        // Frees the last search's tree and empties the GPU cache after the move is
+        // returned, so neither is on this team's clock; the next shot waits for it.
+        WorkerThread cleanup_worker_;
+        std::future<void> cleanup_;
 
 };
 
