@@ -548,7 +548,10 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     auto now = std::chrono::system_clock::now();
     auto a = std::chrono::system_clock::now();
     auto b = std::chrono::system_clock::now();
-    while ((now - start < limit_)){
+    int iterations = 0;
+    auto elapsed = [&]() { return std::chrono::duration_cast<SearchClock::Duration>(now - start); };
+    while (search_clock_.StartNext(elapsed(), limit_, iterations)) {
+        auto const iteration_start = std::chrono::system_clock::now();
         if constexpr (kDiagnosticsBuild) {
             if (PerfLog()) {
                 ResetSearchProfile();
@@ -630,8 +633,15 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
         });
 
         now = std::chrono::system_clock::now();
+        search_clock_.RecordIteration(std::chrono::duration_cast<SearchClock::Duration>(now - iteration_start));
+        ++iterations;
     }
-    finish_pending();
+    {
+        auto const wait_start = std::chrono::system_clock::now();
+        finish_pending();
+        search_clock_.RecordFinalWait(
+            std::chrono::duration_cast<SearchClock::Duration>(std::chrono::system_clock::now() - wait_start));
+    }
 
     // GPUのキャッシュをクリア
     if (device_.is_cuda()) at::accelerator::emptyCache();

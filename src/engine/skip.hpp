@@ -17,6 +17,7 @@
 #include "engine_options.hpp"
 #include "search_record.hpp"
 #include "build_features.hpp"
+#include "search_clock.hpp"
 
 namespace dc = digitalcurling;
 
@@ -59,6 +60,7 @@ class Skip
         std::array<std::unique_ptr<dc::players::IPlayer>, 4> players_;
         std::vector<std::array<std::unique_ptr<dc::players::IPlayer>, 4>> players_pool_;
         std::chrono::milliseconds limit_;
+        SearchClock search_clock_; // when to stop each search (search_clock.hpp)
         std::vector<std::vector<double>> win_table_;
         torch::Device device_;
 
