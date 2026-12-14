@@ -55,13 +55,17 @@ private:
 // and the client's work outside the search: the overhead, measured each shot as
 // the clock it lost minus the search's own time. Each shot then gets an equal
 // share of what is left, less the overhead and a margin; a shot that ran long
-// is made up by the ones after it.
+// is made up by the ones after it. A reserve is never shared out: nothing comes
+// after the last shot to make up for its overhead running long.
 class ShotBudget {
 public:
     using Duration = std::chrono::nanoseconds;
 
     // Overhead assumed until the first measurement.
     static constexpr Duration kInitialOverhead = std::chrono::milliseconds(250);
+    // Left on the clock at the end, for an overhead above its mean on the last
+    // shots (at 43.8 s per team the overhead's p90 is about 60 ms above its median).
+    static constexpr Duration kReserve = std::chrono::milliseconds(300);
 
     // The search time for this shot, `remaining` on the clock with `shots_left`
     // shots of this team to play on it (this one included). `clock` names the
@@ -82,7 +86,7 @@ public:
         previous_clock_ = clock;
 
         if (shots_left < 1) shots_left = 1;
-        Duration const share = remaining / shots_left;
+        Duration const share = (remaining - kReserve) / shots_left;
         Duration const budget = share - overhead_ - Margin(share);
         return budget > Duration::zero() ? budget : Duration::zero();
     }

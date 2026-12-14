@@ -53,8 +53,10 @@ double Ms(ShotBudget::Duration d) { return std::chrono::duration<double, std::mi
 TEST(ShotBudget, FirstShotAssumesTheInitialOverhead)
 {
     ShotBudget budget;
-    // 43.8 s for 80 shots: 547.5 ms each, less 250 ms overhead and a 5 ms + 2% margin.
-    EXPECT_NEAR(Ms(budget.Next(milliseconds(43800), 80, 0)), 547.5 - 250 - 5 - 10.95, 0.01);
+    // 43.8 s less the 300 ms reserve for 80 shots: 543.75 ms each, less 250 ms
+    // overhead and a 5 ms + 2% margin.
+    double const share = (43800.0 - 300) / 80;
+    EXPECT_NEAR(Ms(budget.Next(milliseconds(43800), 80, 0)), share - 250 - 5 - share / 50, 0.01);
 }
 
 TEST(ShotBudget, MeasuresTheOverheadFromTheClock)
@@ -65,7 +67,7 @@ TEST(ShotBudget, MeasuresTheOverheadFromTheClock)
     // The clock lost 480 ms, 300 of them searching: 180 ms overhead.
     auto const next = budget.Next(milliseconds(43320), 79, 0);
     EXPECT_NEAR(Ms(budget.Overhead()), 180, 0.01);
-    double const share = 43320.0 / 79;
+    double const share = (43320.0 - 300) / 79;
     EXPECT_NEAR(Ms(next), share - 180 - 5 - share / 50, 0.01);
     // Later measurements move it a quarter of the way.
     budget.Finished(milliseconds(300));
@@ -100,4 +102,15 @@ TEST(ShotBudget, NeverNegative)
     ShotBudget budget;
     EXPECT_EQ(budget.Next(milliseconds(100), 8, 0), ShotBudget::Duration::zero());
     EXPECT_EQ(budget.Next(milliseconds(0), 0, 0), ShotBudget::Duration::zero());
+}
+
+TEST(ShotBudget, KeepsTheReserveForTheLastShot)
+{
+    ShotBudget budget;
+    budget.Next(milliseconds(1000), 2, 0);
+    budget.Finished(milliseconds(300));
+    // 150 ms overhead measured; the last shot leaves the reserve on the clock.
+    auto const last = budget.Next(milliseconds(550), 1, 0);
+    double const share = 550.0 - 300;
+    EXPECT_NEAR(Ms(last), share - 150 - 5 - share / 50, 0.01);
 }
