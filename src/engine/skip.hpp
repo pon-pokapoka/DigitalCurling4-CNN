@@ -123,6 +123,37 @@ class Skip
         void ReportSearch(UctNode& root, float root_value, int action, int best_action,
                           int evaluations, long long msec);
 
+        // The network's output for a batch: the policy, {batch, actions} float on
+        // the CPU, and each board's win probability for team_.
+        using Evaluation = std::pair<torch::Tensor, std::vector<float>>;
+
+        // A child simulated in one iteration, waiting for its batch's evaluation.
+        struct PendingChild {
+            UctNode* parent;
+            std::pair<int, int> indices;
+            dc::GameState state;
+        };
+
+        // The move to play (`action`) and the best move by value (`best`); they
+        // differ only when self-play temperature sampling picks another.
+        struct MoveChoice {
+            int action;
+            int best;
+        };
+
+        // Steps of command(), in the order it runs them.
+        ShotBudget::Duration ShotTimeLimit(dc::GameState const& game_state);
+        std::unique_ptr<UctNode> MakeRootNode(dc::GameState const& game_state, Evaluation const& evaluation);
+        // One iteration's descents from the root, on nthreads OpenMP threads.
+        void RunDescents(UctNode* root_node, int nthreads);
+        // Moves the children simulated by the descents into `pending` (up to
+        // nBatchSize; the rest give back their virtual loss) and returns their states.
+        std::vector<dc::GameState> CollectBatch(std::vector<PendingChild>& pending);
+        // Adds the evaluated `pending` children to the tree, backs them up and
+        // clears `pending`.
+        void AddEvaluatedChildren(std::vector<PendingChild>& pending, Evaluation const& evaluation);
+        MoveChoice ChooseMove(UctNode const& root_node, int shot);
+
         // Evaluates the search's batches. Declared after the model and the other
         // members it uses, so it is joined before they are destroyed.
         WorkerThread eval_worker_;
