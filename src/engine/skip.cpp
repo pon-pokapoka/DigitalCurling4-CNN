@@ -111,6 +111,20 @@ int ResolveClientThreads() {
     return std::max(1, cores);
 }
 
+// Runs the model ten times on random input of `batch_size` boards, printing a
+// dot each time, so later inferences of that batch size are fast.
+void WarmUpModel(torch::jit::script::Module& module, int batch_size, torch::Device device, torch::ScalarType dtype) {
+    for (auto i = 0; i < 10; ++i) {
+        std::cout << "." << std::flush;
+        std::vector<torch::jit::IValue> inputs;
+        inputs.push_back(torch::rand({batch_size, nChannel, height, width}, dtype).to(device));
+
+        // Execute the model and turn its output into a tensor.
+        auto outputs = module.forward(inputs).toTuple();
+        torch::Tensor out1 = outputs->elements()[0].toTensor().reshape({batch_size, policy_weight * policy_width * policy_rotation}).to(torch::kCPU);
+    }
+}
+
 } // namespace
 
 namespace digitalcurling::client {
@@ -196,25 +210,9 @@ noise_gen_(std::random_device{}())
     // ここでCNNによる推論を行うことで、次回以降の速度が早くなる
     // 使うバッチサイズすべてで行っておく
     std::cout << "initial inference\n";
-    for (auto i = 0; i < 10; ++i) {
-        std::cout << "." << std::flush;
-        std::vector<torch::jit::IValue> inputs;
-        inputs.push_back(torch::rand({nBatchSize, nChannel, height, width}, dtype_).to(device_));
-
-        // Execute the model and turn its output into a tensor.
-        auto outputs = module_.forward(inputs).toTuple();
-        torch::Tensor out1 = outputs->elements()[0].toTensor().reshape({nBatchSize, policy_weight * policy_width * policy_rotation}).to(torch::kCPU);
-    }
+    WarmUpModel(module_, nBatchSize, device_, dtype_);
     std::cout << std::endl;
-    for (auto i = 0; i < 10; ++i) {
-        std::cout << "." << std::flush;
-        std::vector<torch::jit::IValue> inputs;
-        inputs.push_back(torch::rand({1, nChannel, height, width}, dtype_).to(device_));
-
-        // Execute the model and turn its output into a tensor.
-        auto outputs = module_.forward(inputs).toTuple();
-        torch::Tensor out1 = outputs->elements()[0].toTensor().reshape({1, policy_weight * policy_width * policy_rotation}).to(torch::kCPU);
-    }
+    WarmUpModel(module_, 1, device_, dtype_);
     if (device_.is_cuda()) at::accelerator::emptyCache();
     std::cout << std::endl;
 }
@@ -422,20 +420,20 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
 {
     torch::NoGradGuard no_grad; 
    
-    auto start = std::chrono::system_clock::now();
-    auto now = std::chrono::system_clock::now();
+    auto const start = std::chrono::system_clock::now();
+    // Perf log: the time since `start`, after each stage.
+    auto log_elapsed = [&]() {
+        auto const now = std::chrono::system_clock::now();
+        if (PerfLog()) {
+            std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
+        }
+    };
 
     ModelInput model_input = GameStateToInput(game_states, game_setting, device_, dtype_);
-    now = std::chrono::system_clock::now();
-    if (PerfLog()) {
-        std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-    }
+    log_elapsed();
 
     auto outputs = module_.forward(model_input.inputs).toTuple();
-    now = std::chrono::system_clock::now();
-    if (PerfLog()) {
-        std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-    }
+    log_elapsed();
 
     int size = static_cast<int>(game_states.size());
 
@@ -453,23 +451,14 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
                                                     score_prob_data + n * score_stride, kShotPerEnd_,
                                                     game_setting_.max_end, win_table_);
     }
-    now = std::chrono::system_clock::now();
-    if (PerfLog()) {
-        std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-    }
+    log_elapsed();
 
     return std::make_pair(policy, win_prob);
 }
 
 
-dc::moves::Move Skip::command(dc::GameState const& game_state)
+ShotBudget::Duration Skip::ShotTimeLimit(dc::GameState const& game_state)
 {
-    // TODO AIを作る際はここを編集してください
-    auto start = std::chrono::system_clock::now();
-
-    // The previous shot's cleanup normally finished during the opponent's turn.
-    if (cleanup_.valid()) cleanup_.get();
-
     // This shot's search time, from the clock left and the shots still to play on
     // it: the standard ends share one clock, the extra ends another.
     int const end = static_cast<int>(game_state.end);
@@ -486,6 +475,138 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
                   << std::chrono::duration_cast<std::chrono::milliseconds>(shot_budget_.Overhead()).count()
                   << " msec)" << std::endl;
     }
+    return limit;
+}
+
+
+std::unique_ptr<UctNode> Skip::MakeRootNode(dc::GameState const& game_state, Evaluation const& evaluation)
+{
+    std::unique_ptr<UctNode> root_node(new UctNode());
+    root_node->SetGameState(game_state);
+    float const* prior = evaluation.first.data_ptr<float>();
+    root_prior_.assign(prior, prior + search_policy::kNumActions);
+    std::vector<float> root_policy = root_prior_;
+    if constexpr (kSelfPlayBuild) {
+        search_policy::MixDirichletNoise(root_policy, legal_actions_, options_.dirichlet_alpha,
+                                         options_.dirichlet_epsilon, noise_gen_);
+    }
+    root_node->SetEvaluatedResults(root_policy.data(), evaluation.second[0]);
+    return root_node;
+}
+
+
+void Skip::RunDescents(UctNode* root_node, int nthreads)
+{
+    std::atomic<int> next_i(0);
+    // Children simulated this iteration. Only nBatchSize of them can be
+    // evaluated, so stop handing out descents once that many exist.
+    std::atomic<int> children_created(0);
+    // An exception must not leave the parallel region (that would
+    // terminate the process): keep the first one and rethrow it after.
+    std::exception_ptr search_error;
+    std::mutex search_error_mutex;
+    std::atomic<bool> search_failed(false);
+
+    #pragma omp parallel num_threads(nthreads)
+    {
+        try {
+            while (true) {
+                if (search_failed.load()) break;
+                if (children_created.load(std::memory_order_relaxed) >= nBatchSize) break;
+                int i = next_i.fetch_add(1);
+                if (i >= nLoop) break;
+                search(root_node, i);
+
+                if (flag_create_child_[i]) {
+                    children_created.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(search_error_mutex);
+            if (!search_error) search_error = std::current_exception();
+            search_failed.store(true);
+        }
+    } // end parallel region
+
+    if (search_error) std::rethrow_exception(search_error);
+}
+
+
+std::vector<dc::GameState> Skip::CollectBatch(std::vector<PendingChild>& pending)
+{
+    std::vector<dc::GameState> batch_states;
+    for (auto i = 0; i < nLoop; ++i) {
+        if (!flag_create_child_[i]) continue;
+        flag_create_child_[i] = false;
+        if (static_cast<int>(pending.size()) < nBatchSize) {
+            pending.push_back({queue_create_child_[i], queue_create_child_index_[i], temp_game_states_[i]});
+            // Its leaf will be backed up, which adds a visit to root_action_[i].
+            if constexpr (kSelfPlayBuild || kDiagnosticsBuild) {
+                if (root_explored_[i]) ++root_explore_visits_[root_action_[i]];
+            }
+            batch_states.push_back(temp_game_states_[i]);
+        } else {
+            updateCount(queue_create_child_[i], queue_create_child_index_[i], -1*virtual_loss);
+        }
+    }
+    return batch_states;
+}
+
+
+void Skip::AddEvaluatedChildren(std::vector<PendingChild>& pending, Evaluation const& evaluation)
+{
+    float const* policy_data = evaluation.first.data_ptr<float>();
+    int const policy_stride = static_cast<int>(evaluation.first.size(1));
+    for (size_t i = 0; i < pending.size(); ++i) {
+        auto const& child = pending[i];
+        updateCount(child.parent, child.indices, -1*virtual_loss);
+        child.parent->CreateChild(child.indices);
+        auto* node = child.parent->GetChild(child.indices);
+        node->SetGameState(child.state);
+        node->SetEvaluatedResults(policy_data + i * policy_stride, evaluation.second[i]);
+        queue_evaluate_.push_back(node);
+    }
+    updateNodes();
+    queue_evaluate_.clear();
+    pending.clear();
+}
+
+
+Skip::MoveChoice Skip::ChooseMove(UctNode const& root_node, int shot)
+{
+    // The highest mean win rate among well-tested moves, as dlshogi does: a move
+    // needs config::min_visit_fraction of the root's visits and min_visit_ratio
+    // of the most-visited move's, so a move can't win on a few lucky outcomes.
+    int best_id = search_policy::FinalMove(root_node.ChildVisits(), root_node.ChildSums(), legal_actions_);
+    if (best_id < 0) {
+        // Nothing was searched: play the network's favourite legal shot.
+        auto const& prior = root_prior_;
+        best_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
+                                    [&](int a, int b) { return prior[a] < prior[b]; });
+    }
+    // Self-play: early in the end, sometimes another well-tested move nearly as good.
+    int pixel_id = best_id;
+    if constexpr (kSelfPlayBuild) {
+        if (options_.temperature > 0.f && shot < options_.temperature_shots) {
+            int const sampled = search_policy::SampleFinalMove(
+                root_node.ChildVisits(), root_node.ChildSums(), root_explore_visits_, legal_actions_,
+                options_.temperature, options_.temperature_max_drop, noise_gen_);
+            if (sampled >= 0) pixel_id = sampled;
+        }
+    }
+    return {pixel_id, best_id};
+}
+
+
+dc::moves::Move Skip::command(dc::GameState const& game_state)
+{
+    // TODO AIを作る際はここを編集してください
+    auto start = std::chrono::system_clock::now();
+
+    // The previous shot's cleanup normally finished during the opponent's turn.
+    if (cleanup_.valid()) cleanup_.get();
+
+    auto const limit = ShotTimeLimit(game_state);
 
     // A search that failed on the previous shot may have left these set.
     queue_evaluate_.clear();
@@ -501,53 +622,23 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
 
 
     // root node
-    std::unique_ptr<UctNode> root_node(new UctNode());
-    root_node->SetGameState(current_game_state);
-    {
-        float const* prior = policy_value.first.data_ptr<float>();
-        root_prior_.assign(prior, prior + search_policy::kNumActions);
-        std::vector<float> root_policy = root_prior_;
-        if constexpr (kSelfPlayBuild) {
-            search_policy::MixDirichletNoise(root_policy, legal_actions_, options_.dirichlet_alpha,
-                                             options_.dirichlet_epsilon, noise_gen_);
-        }
-        root_node->SetEvaluatedResults(root_policy.data(), policy_value.second[0]);
-    }
+    std::unique_ptr<UctNode> root_node = MakeRootNode(current_game_state, policy_value);
     // The CPU and the GPU work at the same time: while workers search, the batch
     // from the previous iteration is being evaluated. Its children join the tree
     // when the results arrive, and until then their virtual loss keeps the path
     // marked as taken.
-    struct PendingChild {
-        UctNode* parent;
-        std::pair<int, int> indices;
-        dc::GameState state;
-    };
     std::vector<PendingChild> pending;
-    std::future<std::pair<torch::Tensor, std::vector<float>>> pending_result;
+    std::future<Evaluation> pending_result;
     // If the search throws, don't return while the worker still evaluates this
     // shot's batch (a std::async future used to wait in its destructor).
     struct WaitPending {
-        std::future<std::pair<torch::Tensor, std::vector<float>>>& result;
+        std::future<Evaluation>& result;
         ~WaitPending() { if (result.valid()) result.wait(); }
     } wait_pending{pending_result};
 
     auto finish_pending = [&]() {
         if (!pending_result.valid()) return;
-        auto policy_value = pending_result.get();
-        float const* policy_data = policy_value.first.data_ptr<float>();
-        int const policy_stride = static_cast<int>(policy_value.first.size(1));
-        for (size_t i = 0; i < pending.size(); ++i) {
-            auto const& child = pending[i];
-            updateCount(child.parent, child.indices, -1*virtual_loss);
-            child.parent->CreateChild(child.indices);
-            auto* node = child.parent->GetChild(child.indices);
-            node->SetGameState(child.state);
-            node->SetEvaluatedResults(policy_data + i * policy_stride, policy_value.second[i]);
-            queue_evaluate_.push_back(node);
-        }
-        updateNodes();
-        queue_evaluate_.clear();
-        pending.clear();
+        AddEvaluatedChildren(pending, pending_result.get());
     };
 
     int nthreads = ResolveClientThreads();
@@ -575,40 +666,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             }
         }
         a = std::chrono::system_clock::now();
-        {
-            std::atomic<int> next_i(0);
-            // Children simulated this iteration. Only nBatchSize of them can be
-            // evaluated, so stop handing out descents once that many exist.
-            std::atomic<int> children_created(0);
-            // An exception must not leave the parallel region (that would
-            // terminate the process): keep the first one and rethrow it after.
-            std::exception_ptr search_error;
-            std::mutex search_error_mutex;
-            std::atomic<bool> search_failed(false);
-
-            #pragma omp parallel num_threads(nthreads)
-            {
-                try {
-                    while (true) {
-                        if (search_failed.load()) break;
-                        if (children_created.load(std::memory_order_relaxed) >= nBatchSize) break;
-                        int i = next_i.fetch_add(1);
-                        if (i >= nLoop) break;
-                        search(root_node.get(), i);
-
-                        if (flag_create_child_[i]) {
-                            children_created.fetch_add(1, std::memory_order_relaxed);
-                        }
-                    }
-                } catch (...) {
-                    std::lock_guard<std::mutex> lock(search_error_mutex);
-                    if (!search_error) search_error = std::current_exception();
-                    search_failed.store(true);
-                }
-            } // end parallel region
-
-            if (search_error) std::rethrow_exception(search_error);
-        }
+        RunDescents(root_node.get(), nthreads);
         b = std::chrono::system_clock::now();
         if constexpr (kDiagnosticsBuild) {
             if (PerfLog()) {
@@ -627,21 +685,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
             std::cout << "Wait: " << std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count() << " msec" << "\n";
         }
 
-        std::vector<dc::GameState> batch_states;
-        for (auto i = 0; i < nLoop; ++i) {
-            if (!flag_create_child_[i]) continue;
-            flag_create_child_[i] = false;
-            if (static_cast<int>(pending.size()) < nBatchSize) {
-                pending.push_back({queue_create_child_[i], queue_create_child_index_[i], temp_game_states_[i]});
-                // Its leaf will be backed up, which adds a visit to root_action_[i].
-                if constexpr (kSelfPlayBuild || kDiagnosticsBuild) {
-                    if (root_explored_[i]) ++root_explore_visits_[root_action_[i]];
-                }
-                batch_states.push_back(temp_game_states_[i]);
-            } else {
-                updateCount(queue_create_child_[i], queue_create_child_index_[i], -1*virtual_loss);
-            }
-        }
+        std::vector<dc::GameState> batch_states = CollectBatch(pending);
 
         count += static_cast<int>(batch_states.size());
         pending_result = eval_worker_.Submit([this, states = std::move(batch_states)]() {
@@ -664,26 +708,7 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     std::cout << count << "  " << root_node->GetVisitCount() << " simulations in " << msec << " msec" << std::endl;
 
 
-    // The highest mean win rate among well-tested moves, as dlshogi does: a move
-    // needs config::min_visit_fraction of the root's visits and min_visit_ratio
-    // of the most-visited move's, so a move can't win on a few lucky outcomes.
-    int best_id = search_policy::FinalMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_);
-    if (best_id < 0) {
-        // Nothing was searched: play the network's favourite legal shot.
-        auto const& prior = root_prior_;
-        best_id = *std::max_element(legal_actions_.begin(), legal_actions_.end(),
-                                    [&](int a, int b) { return prior[a] < prior[b]; });
-    }
-    // Self-play: early in the end, sometimes another well-tested move nearly as good.
-    int pixel_id = best_id;
-    if constexpr (kSelfPlayBuild) {
-        if (options_.temperature > 0.f && current_game_state.shot < options_.temperature_shots) {
-            int const sampled = search_policy::SampleFinalMove(
-                root_node->ChildVisits(), root_node->ChildSums(), root_explore_visits_, legal_actions_,
-                options_.temperature, options_.temperature_max_drop, noise_gen_);
-            if (sampled >= 0) pixel_id = sampled;
-        }
-    }
+    auto const [pixel_id, best_id] = ChooseMove(*root_node, current_game_state.shot);
 
     if constexpr (kSelfPlayBuild || kDiagnosticsBuild) {
         if (Verbose() || Recording()) {
