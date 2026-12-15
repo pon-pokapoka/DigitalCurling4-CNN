@@ -26,6 +26,74 @@ using json = nlohmann::json;
 
 namespace digitalcurling::client {
 
+namespace {
+
+// The scores of the ends played, from a state update's "score". `end` is the
+// state's end, and an update at shot 16 also carries the end just completed.
+GameScores ParseScores(json const& j, int total_shot, std::uint8_t end, std::uint8_t max_end)
+{
+    auto j_scores = j.at("score").get<TeamValue<std::vector<std::uint8_t>>>();
+    std::vector<std::optional<std::uint8_t>> scores_team0(max_end + 1), scores_team1(max_end + 1);
+    int end_completed = 0;
+    if (total_shot == 16) end_completed = 1;
+    std::cout << "\nEnd Completed: " << end_completed << "\n\n";
+    // A short array from the server leaves those ends unset instead of reading
+    // past it. It isn't an error, which would stop the client mid-game, but the
+    // engine's score would be wrong, so say so.
+    auto const& j_scores0 = j_scores[Team::k0];
+    auto const& j_scores1 = j_scores[Team::k1];
+    int const ends_to_read = end + end_completed;
+    if (static_cast<int>(std::min(j_scores0.size(), j_scores1.size())) < ends_to_read) {
+        std::cerr << "[Warning] score arrays from the server are shorter than the " << ends_to_read
+                  << " ends played: " << j_scores0.size() << " and " << j_scores1.size() << std::endl;
+    }
+    for (int e = 0; e < ends_to_read; e++) {
+        if (e < static_cast<int>(j_scores0.size())) scores_team0[e] = j_scores0[e];
+        if (e < static_cast<int>(j_scores1.size())) scores_team1[e] = j_scores1[e];
+    }
+    return {{ std::move(scores_team0), std::move(scores_team1) }};
+}
+
+// The shot in a state update's "last_move", if there is one.
+std::optional<moves::Shot> ParseLastShot(json const& j)
+{
+    auto j_last_move = j.at("last_move");
+    if (j_last_move.is_null()) {
+        return std::nullopt;
+    }
+    return moves::Shot(
+        j_last_move.at("translational_velocity").get<float>(),
+        j_last_move.at("angular_velocity").get<float>(),
+        j_last_move.at("shot_angle").get<float>()
+    );
+}
+
+// The stones in a state update's "stone_coordinate"; (0, 0) means no stone.
+// For mixed doubles, slots 0 and 5 of each team are swapped.
+StoneCoordinate ParseStones(json const& j, bool mixed_doubles)
+{
+    std::array<std::array<std::optional<Stone>, 8>, 2> state_stones {};
+    auto stones = j.at("stone_coordinate").at("data").get<TeamValue<std::vector<Vector2>>>();
+
+    for (std::uint8_t t = 0; t < 2; t++) {
+        auto team = static_cast<Team>(t);
+        for (int i = 0; i < stones[team].size(); i++) {
+            const auto& src_stone = stones[team][i];
+            if (src_stone != Vector2 {0.f, 0.f}) {
+                state_stones[t][i] = Stone { src_stone, 0.f };
+            }
+        }
+    }
+
+    if (mixed_doubles) {
+        std::swap(state_stones[0][0], state_stones[0][5]);
+        std::swap(state_stones[1][0], state_stones[1][5]);
+    }
+    return StoneCoordinate(state_stones);
+}
+
+} // namespace
+
 ClientBase::ClientBase(std::string host, std::string id, MatchInfo const& match_info)
   : host_(std::move(host)),
     game_id_(std::move(id)),
@@ -252,26 +320,7 @@ StateUpdateEventData ClientBase::ParseStateUpdateEventData(httplib::sse::SSEMess
         RemainingTimeFromSeconds(json.at(second_time).get<double>())
     };
 
-    auto j_scores = json.at("score").get<TeamValue<std::vector<std::uint8_t>>>();
-    std::vector<std::optional<std::uint8_t>> scores_team0(max_end_ + 1), scores_team1(max_end_ + 1);
-    int end_completed = 0;
-    if (total_shot == 16) end_completed = 1;
-    std::cout << "\nEnd Completed: " << end_completed << "\n\n";
-    // A short array from the server leaves those ends unset instead of reading
-    // past it. It isn't an error, which would stop the client mid-game, but the
-    // engine's score would be wrong, so say so.
-    auto const& j_scores0 = j_scores[Team::k0];
-    auto const& j_scores1 = j_scores[Team::k1];
-    int const ends_to_read = state.end + end_completed;
-    if (static_cast<int>(std::min(j_scores0.size(), j_scores1.size())) < ends_to_read) {
-        std::cerr << "[Warning] score arrays from the server are shorter than the " << ends_to_read
-                  << " ends played: " << j_scores0.size() << " and " << j_scores1.size() << std::endl;
-    }
-    for (int e = 0; e < ends_to_read; e++) {
-        if (e < static_cast<int>(j_scores0.size())) scores_team0[e] = j_scores0[e];
-        if (e < static_cast<int>(j_scores1.size())) scores_team1[e] = j_scores1[e];
-    }
-    state.scores = {{ std::move(scores_team0), std::move(scores_team1) }};
+    state.scores = ParseScores(json, total_shot, state.end, max_end_);
 
     std::optional<moves::Shot> last_shot = std::nullopt;
     if (total_shot == 0) {
@@ -288,36 +337,10 @@ StateUpdateEventData ClientBase::ParseStateUpdateEventData(httplib::sse::SSEMess
         state.hammer = current_hammer_;
     }
 
-    auto j_last_move = json.at("last_move");
-    if (j_last_move.is_null()) {
-        last_shot = std::nullopt;
-    } else {
-        last_shot = moves::Shot(
-            j_last_move.at("translational_velocity").get<float>(),
-            j_last_move.at("angular_velocity").get<float>(),
-            j_last_move.at("shot_angle").get<float>()
-        );
-    }
+    last_shot = ParseLastShot(json);
 
     if (total_shot != 0 || (rule_type_ == GameRuleType::kMixedDoubles && next_team != Team::kInvalid)) {
-        std::array<std::array<std::optional<Stone>, 8>, 2> state_stones {};
-        auto stones = json.at("stone_coordinate").at("data").get<TeamValue<std::vector<Vector2>>>();
-
-        for (std::uint8_t t = 0; t < 2; t++) {
-            auto team = static_cast<Team>(t);
-            for (int i = 0; i < stones[team].size(); i++) {
-                const auto& src_stone = stones[team][i];
-                if (src_stone != Vector2 {0.f, 0.f}) {
-                    state_stones[t][i] = Stone { src_stone, 0.f };
-                }
-            }
-        }
-
-        if (rule_type_ == GameRuleType::kMixedDoubles) {
-            std::swap(state_stones[0][0], state_stones[0][5]);
-            std::swap(state_stones[1][0], state_stones[1][5]);
-        }
-        state.stones = StoneCoordinate(state_stones);
+        state.stones = ParseStones(json, rule_type_ == GameRuleType::kMixedDoubles);
     } else {
         state.stones = StoneCoordinate();
     }
