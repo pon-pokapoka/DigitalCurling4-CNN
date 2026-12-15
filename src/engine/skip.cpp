@@ -111,6 +111,20 @@ int ResolveClientThreads() {
     return std::max(1, cores);
 }
 
+// Runs the model ten times on random input of `batch_size` boards, printing a
+// dot each time, so later inferences of that batch size are fast.
+void WarmUpModel(torch::jit::script::Module& module, int batch_size, torch::Device device, torch::ScalarType dtype) {
+    for (auto i = 0; i < 10; ++i) {
+        std::cout << "." << std::flush;
+        std::vector<torch::jit::IValue> inputs;
+        inputs.push_back(torch::rand({batch_size, nChannel, height, width}, dtype).to(device));
+
+        // Execute the model and turn its output into a tensor.
+        auto outputs = module.forward(inputs).toTuple();
+        torch::Tensor out1 = outputs->elements()[0].toTensor().reshape({batch_size, policy_weight * policy_width * policy_rotation}).to(torch::kCPU);
+    }
+}
+
 } // namespace
 
 namespace digitalcurling::client {
@@ -196,25 +210,9 @@ noise_gen_(std::random_device{}())
     // ここでCNNによる推論を行うことで、次回以降の速度が早くなる
     // 使うバッチサイズすべてで行っておく
     std::cout << "initial inference\n";
-    for (auto i = 0; i < 10; ++i) {
-        std::cout << "." << std::flush;
-        std::vector<torch::jit::IValue> inputs;
-        inputs.push_back(torch::rand({nBatchSize, nChannel, height, width}, dtype_).to(device_));
-
-        // Execute the model and turn its output into a tensor.
-        auto outputs = module_.forward(inputs).toTuple();
-        torch::Tensor out1 = outputs->elements()[0].toTensor().reshape({nBatchSize, policy_weight * policy_width * policy_rotation}).to(torch::kCPU);
-    }
+    WarmUpModel(module_, nBatchSize, device_, dtype_);
     std::cout << std::endl;
-    for (auto i = 0; i < 10; ++i) {
-        std::cout << "." << std::flush;
-        std::vector<torch::jit::IValue> inputs;
-        inputs.push_back(torch::rand({1, nChannel, height, width}, dtype_).to(device_));
-
-        // Execute the model and turn its output into a tensor.
-        auto outputs = module_.forward(inputs).toTuple();
-        torch::Tensor out1 = outputs->elements()[0].toTensor().reshape({1, policy_weight * policy_width * policy_rotation}).to(torch::kCPU);
-    }
+    WarmUpModel(module_, 1, device_, dtype_);
     if (device_.is_cuda()) at::accelerator::emptyCache();
     std::cout << std::endl;
 }
@@ -422,20 +420,20 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
 {
     torch::NoGradGuard no_grad; 
    
-    auto start = std::chrono::system_clock::now();
-    auto now = std::chrono::system_clock::now();
+    auto const start = std::chrono::system_clock::now();
+    // Perf log: the time since `start`, after each stage.
+    auto log_elapsed = [&]() {
+        auto const now = std::chrono::system_clock::now();
+        if (PerfLog()) {
+            std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
+        }
+    };
 
     ModelInput model_input = GameStateToInput(game_states, game_setting, device_, dtype_);
-    now = std::chrono::system_clock::now();
-    if (PerfLog()) {
-        std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-    }
+    log_elapsed();
 
     auto outputs = module_.forward(model_input.inputs).toTuple();
-    now = std::chrono::system_clock::now();
-    if (PerfLog()) {
-        std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-    }
+    log_elapsed();
 
     int size = static_cast<int>(game_states.size());
 
@@ -453,10 +451,7 @@ std::pair<torch::Tensor, std::vector<float>> Skip::EvaluateGameState(std::vector
                                                     score_prob_data + n * score_stride, kShotPerEnd_,
                                                     game_setting_.max_end, win_table_);
     }
-    now = std::chrono::system_clock::now();
-    if (PerfLog()) {
-        std::cout << "Evaluate: " << std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() << " msec" << std::endl;
-    }
+    log_elapsed();
 
     return std::make_pair(policy, win_prob);
 }
