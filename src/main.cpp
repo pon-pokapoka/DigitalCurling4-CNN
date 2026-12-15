@@ -23,6 +23,106 @@ std::unique_ptr<IFactoryCreator> CreateFactoryCreator();
 std::unique_ptr<IThinkingEngine> CreateThinkingEngine(EngineOptions options);
 ClientConnectSetting::Callback GetCallback();
 
+namespace {
+
+// Registers the engine's optional features on `app`, each off by default and
+// only in a build that has it (build_features.hpp): without the build switch
+// nothing can turn them on. A flag's variable takes 1 or true.
+void AddEngineOptions(CLI::App& app, EngineOptions& engine_options, std::string& record_dir)
+{
+    if constexpr (kDiagnosticsBuild) {
+        app.add_flag("--verbose", engine_options.verbose,
+            "Print the most-visited shots of each search, with their visits, values and priors")->envname("DC_VERBOSE");
+        app.add_flag("--perf-log", engine_options.perf_log,
+            "Print the search loop's timings every batch (for profiling)")->envname("DC_PERF_LOG");
+    }
+    if constexpr (kSelfPlayBuild) {
+        app.add_option("--record-dir", record_dir,
+            "Write each search's root visit counts and values to this directory, one JSON Lines file per match and team")
+            ->envname("DC_RECORD_DIR");
+        app.add_option("--dirichlet-epsilon", engine_options.dirichlet_epsilon,
+            "Self-play: weight of the Dirichlet noise mixed into the root prior of every search (0: off)")
+            ->check(CLI::Range(0.f, 1.f))->envname("DC_DIRICHLET_EPSILON");
+        app.add_option("--dirichlet-alpha", engine_options.dirichlet_alpha,
+            "Self-play: concentration of that noise; smaller puts it on fewer shots")
+            ->check(CLI::PositiveNumber)->envname("DC_DIRICHLET_ALPHA");
+        app.add_option("--temperature", engine_options.temperature,
+            "Self-play: sample the move from the search's visits at this temperature (0: off, always the best)")
+            ->check(CLI::NonNegativeNumber)->envname("DC_TEMPERATURE");
+        app.add_option("--temperature-shots", engine_options.temperature_shots,
+            "Self-play: sample only on the first this many shots of each end")
+            ->check(CLI::Range(0, 16))->envname("DC_TEMPERATURE_SHOTS");
+        app.add_option("--temperature-max-drop", engine_options.temperature_max_drop,
+            "Self-play: sample only among moves at most this much win probability below the best")
+            ->check(CLI::Range(0.f, 1.f))->envname("DC_TEMPERATURE_MAX_DROP");
+    }
+}
+
+#ifdef DIGITALCURLING_CLIENT_USE_LOADER
+// Loads the plugins: the statically bundled ones, then every file in
+// --plugin-dir (or ./plugins if it exists), and prints what was loaded.
+// Returns false if there are none, as the client can't play without them.
+bool LoadPlugins(CLI::App const& app, std::string& plugin_dir)
+{
+    /* Load plugins */
+    std::cout << "Loading plugins ... ";
+
+    std::string player_plugins = "", simulator_plugins = "";
+    int loaded = 0;
+    // Adds a plugin's name to the list for its type.
+    auto add_name = [&](digitalcurling::plugins::PluginType type, std::string const& name) {
+        if (type == digitalcurling::plugins::PluginType::player) {
+            if (!player_plugins.empty()) player_plugins += ", ";
+            player_plugins += name;
+        } else if (type == digitalcurling::plugins::PluginType::simulator) {
+            if (!simulator_plugins.empty()) simulator_plugins += ", ";
+            simulator_plugins += name;
+        }
+    };
+
+    // check static loaded plugins
+    auto manager = &digitalcurling::plugins::PluginManager::GetInstance();
+    auto ids = manager->GetLoadedPlugins();
+    for (const auto& id : ids) {
+        add_name(id.type, id.name + "(static)");
+        loaded++;
+    }
+
+    // load file from plugin_dir
+    if (app.count("--plugin-dir") > 0 ||
+        (std::filesystem::exists((plugin_dir = "./plugins")) && std::filesystem::is_directory(plugin_dir))) {
+        for (const auto& entry : std::filesystem::directory_iterator(plugin_dir)) {
+            if (entry.is_regular_file()) {
+                try {
+                    auto result = manager->LoadPlugin(entry.path(), false);
+                    if (result.has_value()) {
+                        add_name(result->type, result->name);
+                        loaded++;
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr << "[Error] Failed to load plugin from " << entry.path() << ": " << e.what() << std::endl;
+                }
+            }
+        }
+    }
+
+    if (loaded == 0) {
+        std::cout << "ERROR" << std::endl;
+        std::cerr << "[Error] No plugins loaded. The client cannot function properly." << std::endl;
+        return false;
+    }
+
+    std::cout << "OK" << std::endl;
+    std::cout << "[Plugins Info]\n"
+        << "  Player Plugins: " << (player_plugins.empty() ? "None" : player_plugins) << "\n"
+        << "  Simulator Plugins: " << (simulator_plugins.empty() ? "None" : simulator_plugins) << "\n"
+        << std::endl;
+    return true;
+}
+#endif
+
+} // namespace
+
 // --- Main function ---
 constexpr std::string_view CLIENT_NAME = DIGITALCURLING_CLIENT_NAME;
 constexpr std::string_view PROGRESS_HEADER = "Game in progress...";
@@ -60,36 +160,10 @@ int main(int argc, char const* argv[])
     app.add_option("--auth-pw", auth_pw, "The authentication password")->default_str("password")->force_callback()->envname("DC_AUTH_PW");
 
     // Optional features, each off by default and only in a build that has it
-    // (build_features.hpp): without the build switch nothing can turn them on.
-    // A flag's variable takes 1 or true.
+    // (build_features.hpp).
     EngineOptions engine_options;
     std::string record_dir;
-    if constexpr (kDiagnosticsBuild) {
-        app.add_flag("--verbose", engine_options.verbose,
-            "Print the most-visited shots of each search, with their visits, values and priors")->envname("DC_VERBOSE");
-        app.add_flag("--perf-log", engine_options.perf_log,
-            "Print the search loop's timings every batch (for profiling)")->envname("DC_PERF_LOG");
-    }
-    if constexpr (kSelfPlayBuild) {
-        app.add_option("--record-dir", record_dir,
-            "Write each search's root visit counts and values to this directory, one JSON Lines file per match and team")
-            ->envname("DC_RECORD_DIR");
-        app.add_option("--dirichlet-epsilon", engine_options.dirichlet_epsilon,
-            "Self-play: weight of the Dirichlet noise mixed into the root prior of every search (0: off)")
-            ->check(CLI::Range(0.f, 1.f))->envname("DC_DIRICHLET_EPSILON");
-        app.add_option("--dirichlet-alpha", engine_options.dirichlet_alpha,
-            "Self-play: concentration of that noise; smaller puts it on fewer shots")
-            ->check(CLI::PositiveNumber)->envname("DC_DIRICHLET_ALPHA");
-        app.add_option("--temperature", engine_options.temperature,
-            "Self-play: sample the move from the search's visits at this temperature (0: off, always the best)")
-            ->check(CLI::NonNegativeNumber)->envname("DC_TEMPERATURE");
-        app.add_option("--temperature-shots", engine_options.temperature_shots,
-            "Self-play: sample only on the first this many shots of each end")
-            ->check(CLI::Range(0, 16))->envname("DC_TEMPERATURE_SHOTS");
-        app.add_option("--temperature-max-drop", engine_options.temperature_max_drop,
-            "Self-play: sample only among moves at most this much win probability below the best")
-            ->check(CLI::Range(0.f, 1.f))->envname("DC_TEMPERATURE_MAX_DROP");
-    }
+    AddEngineOptions(app, engine_options, record_dir);
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
     std::string plugin_dir;
@@ -126,61 +200,9 @@ int main(int argc, char const* argv[])
     }
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER
-    /* Load plugins */
-    std::cout << "Loading plugins ... ";
-
-    std::string player_plugins = "", simulator_plugins = "";
-    int loaded = 0;
-
-    // check static loaded plugins
-    auto manager = &digitalcurling::plugins::PluginManager::GetInstance();
-    auto ids = manager->GetLoadedPlugins();
-    for (const auto& id : ids) {
-        if (id.type == digitalcurling::plugins::PluginType::player) {
-            if (!player_plugins.empty()) player_plugins += ", ";
-            player_plugins += id.name + "(static)";
-        } else if (id.type == digitalcurling::plugins::PluginType::simulator) {
-            if (!simulator_plugins.empty()) simulator_plugins += ", ";
-            simulator_plugins += id.name + "(static)";
-        }
-        loaded++;
-    }
-
-    // load file from plugin_dir
-    if (app.count("--plugin-dir") > 0 ||
-        (std::filesystem::exists((plugin_dir = "./plugins")) && std::filesystem::is_directory(plugin_dir))) {
-        for (const auto& entry : std::filesystem::directory_iterator(plugin_dir)) {
-            if (entry.is_regular_file()) {
-                try {
-                    auto result = manager->LoadPlugin(entry.path(), false);
-                    if (result.has_value()) {
-                        if (result->type == digitalcurling::plugins::PluginType::player) {
-                            if (!player_plugins.empty()) player_plugins += ", ";
-                            player_plugins += result->name;
-                        } else if (result->type == digitalcurling::plugins::PluginType::simulator) {
-                            if (!simulator_plugins.empty()) simulator_plugins += ", ";
-                            simulator_plugins += result->name;
-                        }
-                        loaded++;
-                    }
-                } catch (const std::exception& e) {
-                    std::cerr << "[Error] Failed to load plugin from " << entry.path() << ": " << e.what() << std::endl;
-                }
-            }
-        }
-    }
-
-    if (loaded == 0) {
-        std::cout << "ERROR" << std::endl;
-        std::cerr << "[Error] No plugins loaded. The client cannot function properly." << std::endl;
+    if (!LoadPlugins(app, plugin_dir)) {
         return 1;
     }
-
-    std::cout << "OK" << std::endl;
-    std::cout << "[Plugins Info]\n"
-        << "  Player Plugins: " << (player_plugins.empty() ? "None" : player_plugins) << "\n"
-        << "  Simulator Plugins: " << (simulator_plugins.empty() ? "None" : simulator_plugins) << "\n"
-        << std::endl;
 #endif
 
     std::unique_ptr<ClientBase> client;
