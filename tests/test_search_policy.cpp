@@ -462,6 +462,62 @@ TEST(SampleFinalMove, ForcedVisitsDontCount) {
     EXPECT_GT(counts.at(2), counts.at(3));
 }
 
+// --- DrawSpeedActions, SampleWideMove ----------------------------------------
+
+TEST(DrawSpeedActions, KeepsSpeedsUpToTheFastestDraw) {
+    auto const legal = sp::LegalActions(sp::LegalMask());
+    auto const draws = sp::DrawSpeedActions(legal);
+    EXPECT_FALSE(draws.empty());
+    EXPECT_LT(draws.size(), legal.size());
+    for (int a : draws) EXPECT_LE(sp::ActionSpeed(a), sp::kMaxDrawSpeed);
+    long const takeouts = std::count_if(legal.begin(), legal.end(),
+                                        [](int a) { return sp::ActionSpeed(a) > sp::kMaxDrawSpeed; });
+    EXPECT_EQ(static_cast<long>(draws.size()) + takeouts, static_cast<long>(legal.size()));
+}
+
+TEST(ActionSpeed, FollowsTheGridLayout) {
+    int const width = config::policy_width;
+    int const weight = config::policy_weight;
+    EXPECT_EQ(sp::ActionSpeed(0), 0);
+    EXPECT_EQ(sp::ActionSpeed(3 * width + 5), 3);
+    EXPECT_EQ(sp::ActionSpeed(weight * width + 7 * width + 1), 7);  // second rotation
+}
+
+std::map<int, int> WideCounts(SampleCase const& c, std::vector<int> const& candidates, int min_visits, float drop, int n) {
+    std::mt19937 gen(7);
+    std::map<int, int> counts;
+    for (int i = 0; i < n; ++i) {
+        ++counts[sp::SampleWideMove(c.visits, c.sums, c.legal, candidates, min_visits, drop, gen)];
+    }
+    return counts;
+}
+
+TEST(SampleWideMove, OffWithoutMinVisits) {
+    SampleCase c;
+    EXPECT_EQ(WideCounts(c, c.legal, 0, 1.f, 50), (std::map<int, int>{{-1, 50}}));
+}
+
+TEST(SampleWideMove, UniformAmongVisitedEnoughAndCloseEnough) {
+    SampleCase c;
+    // min 3 visits lets move 4 (0.67, 3 visits) in; drop 0.03 leaves out 5 (0.40).
+    auto const counts = WideCounts(c, c.legal, 3, 0.03f, 4000);
+    EXPECT_EQ(counts.count(5), 0u);
+    for (int a : {1, 2, 3, 4}) EXPECT_NEAR(counts.at(a) / 4000., 0.25, 0.03) << a;
+}
+
+TEST(SampleWideMove, OnlyTheCandidates) {
+    SampleCase c;
+    auto const counts = WideCounts(c, {3, 5}, 1, 1.f, 1000);
+    EXPECT_EQ(counts.size(), 2u);
+    EXPECT_GT(counts.at(3), 400);
+    EXPECT_GT(counts.at(5), 400);
+}
+
+TEST(SampleWideMove, NoneQualifies) {
+    SampleCase c;
+    EXPECT_EQ(WideCounts(c, {4}, 10, 1.f, 10), (std::map<int, int>{{-1, 10}}));
+}
+
 TEST(SampleFinalMove, NothingSearched) {
     std::vector<int> visits(kActions, 0);
     std::vector<float> sums(kActions, 0.f);
