@@ -79,6 +79,24 @@ namespace digitalcurling::client {
         return (n >= 0) && (n < height) && (m >= 0) && (m < width);
     }
 
+    // Sets `team`'s stones of board i to 1 in `channel` of the model input;
+    // `label` names the team in the warning for a stone off the image.
+    inline void PlaceStones(std::vector<float>& sheet_array, int i, int channel,
+                            dc::GameState const& game_state, dc::Team team, char const* label)
+    {
+        for (size_t team_stone_idx = 0; team_stone_idx < 8; ++team_stone_idx) {
+            auto const& stone = game_state.stones[team][team_stone_idx];
+            if (stone) {
+                std::pair<int, int> pixel = PositionToPixel(stone->position);
+                if (PixelInBounds(pixel.first, pixel.second)) {
+                    sheet_array[Id4d1d(i, channel, pixel.first, pixel.second)] = 1.;
+                } else {
+                    std::cerr << "GameStateToInput: " << label << " stone pixel out of bounds at index " << i << " -> (" << pixel.first << ", " << pixel.second << ")" << std::endl;
+                }
+            }
+        }
+    }
+
     // GameStateからモデルに入力する形式に変換する
     inline ModelInput GameStateToInput(std::vector<dc::GameState> const game_states, dc::GameSetting game_setting, torch::Device device, torch::ScalarType dtype)
     {
@@ -130,28 +148,8 @@ namespace digitalcurling::client {
                     }
                 }  
             }
-            for (size_t team_stone_idx = 0; team_stone_idx < 8; ++team_stone_idx) {
-                auto const& stone = game_states[i].stones[dc::GetOpponentTeam(game_states[i].hammer)][team_stone_idx];
-                if (stone) {
-                    std::pair<int, int> pixel = PositionToPixel(stone->position);
-                    if (PixelInBounds(pixel.first, pixel.second)) {
-                        sheet_array[Id4d1d(i, 0, pixel.first, pixel.second)] = 1.;
-                    } else {
-                        std::cerr << "GameStateToInput: opponent stone pixel out of bounds at index " << i << " -> (" << pixel.first << ", " << pixel.second << ")" << std::endl;
-                    }
-                }
-            }
-            for (size_t team_stone_idx = 0; team_stone_idx < 8; ++team_stone_idx) {
-                auto const& stone = game_states[i].stones[game_states[i].hammer][team_stone_idx];
-                if (stone) {
-                    std::pair<int, int> pixel = PositionToPixel(stone->position);
-                    if (PixelInBounds(pixel.first, pixel.second)) {
-                        sheet_array[Id4d1d(i, 1, pixel.first, pixel.second)] = 1.;
-                    } else {
-                        std::cerr << "GameStateToInput: hammer stone pixel out of bounds at index " << i << " -> (" << pixel.first << ", " << pixel.second << ")" << std::endl;
-                    }
-                }
-            }
+            PlaceStones(sheet_array, i, 0, game_states[i], dc::GetOpponentTeam(game_states[i].hammer), "opponent");
+            PlaceStones(sheet_array, i, 1, game_states[i], game_states[i].hammer, "hammer");
         }
         torch::Tensor sheet = torch::from_blob(sheet_array.data(), {size, nChannel, height, width});
 
