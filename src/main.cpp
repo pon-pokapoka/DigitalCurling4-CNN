@@ -89,6 +89,19 @@ int main(int argc, char const* argv[])
         app.add_option("--temperature-max-drop", engine_options.temperature_max_drop,
             "Self-play: sample only among moves at most this much win probability below the best")
             ->check(CLI::Range(0.f, 1.f))->envname("DC_TEMPERATURE_MAX_DROP");
+        app.add_option("--opening-shots", engine_options.opening_shots,
+            "Self-play: explore the first this many shots of each end wide (0: off)")
+            ->check(CLI::Range(0, 16))->envname("DC_OPENING_SHOTS");
+        app.add_option("--opening-explore-rate", engine_options.opening_explore_rate,
+            "Self-play: on those shots, the share of root visits forced onto the least-visited legal shot, "
+            "draw-speed only on an empty sheet (0: the usual root exploration)")
+            ->check(CLI::Range(0.f, 1.f))->envname("DC_OPENING_EXPLORE_RATE");
+        app.add_option("--opening-min-visits", engine_options.opening_min_visits,
+            "Self-play: play those shots uniformly among the shots with at least this many visits (0: off)")
+            ->check(CLI::NonNegativeNumber)->envname("DC_OPENING_MIN_VISITS");
+        app.add_option("--opening-max-drop", engine_options.opening_max_drop,
+            "Self-play: and at most this much win probability below the best")
+            ->check(CLI::Range(0.f, 1.f))->envname("DC_OPENING_MAX_DROP");
     }
 
 #ifdef DIGITALCURLING_CLIENT_USE_LOADER

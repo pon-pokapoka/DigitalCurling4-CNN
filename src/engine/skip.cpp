@@ -40,6 +40,17 @@ namespace F = torch::nn::functional;
 
 namespace {
 
+// No stone of either team in play.
+bool EmptySheet(dc::GameState const& state)
+{
+    for (dc::Team team : {dc::Team::k0, dc::Team::k1}) {
+        for (std::size_t i = 0; i < 8; ++i) {
+            if (state.stones[team][i]) return false;
+        }
+    }
+    return true;
+}
+
 struct SearchProfile {
     std::atomic<long long> total_ns{0};
     std::atomic<long long> ucb_ns{0};
@@ -130,6 +141,9 @@ temp_game_states_(),
 simulator_pool_size_(1),
 legal_mask_(search_policy::LegalMask()),
 legal_actions_(search_policy::LegalActions(legal_mask_)),
+draw_actions_(search_policy::DrawSpeedActions(legal_actions_)),
+explore_rate_(root_explore_rate),
+explore_actions_(&legal_actions_),
 options_(std::move(options)),
 root_action_(),
 root_explored_(),
@@ -292,8 +306,8 @@ float Skip::search(UctNode* current_node, int k)
         // PUCT choice, so shots the CNN rates low still get evaluated. Deeper
         // nodes use plain PUCT so random play doesn't leak into ancestor values.
         int explore_action = -1;
-        if (is_root && dis(gen) < root_explore_rate) {
-            explore_action = search_policy::LeastVisitedLegalAction(current_node->ChildVisits(), legal_actions_, gen);
+        if (is_root && dis(gen) < explore_rate_) {
+            explore_action = search_policy::LeastVisitedLegalAction(current_node->ChildVisits(), *explore_actions_, gen);
         }
 
         int action = explore_action;
@@ -494,6 +508,17 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
 
     dc::GameState current_game_state = game_state;
 
+    // Self-play: the opening shots of an end explore wide, only the draws while
+    // the sheet is empty.
+    bool opening = false;
+    if constexpr (kSelfPlayBuild) {
+        opening = game_state.shot < options_.opening_shots;
+    }
+    std::vector<int> const& opening_actions = EmptySheet(game_state) ? draw_actions_ : legal_actions_;
+    bool const wide_explore = opening && options_.opening_explore_rate > 0.f;
+    explore_rate_ = wide_explore ? options_.opening_explore_rate : root_explore_rate;
+    explore_actions_ = wide_explore ? &opening_actions : &legal_actions_;
+
     torch::NoGradGuard no_grad; 
 
     // 現在の局面を評価
@@ -677,7 +702,14 @@ dc::moves::Move Skip::command(dc::GameState const& game_state)
     // Self-play: early in the end, sometimes another well-tested move nearly as good.
     int pixel_id = best_id;
     if constexpr (kSelfPlayBuild) {
-        if (options_.temperature > 0.f && current_game_state.shot < options_.temperature_shots) {
+        int const wide = opening
+            ? search_policy::SampleWideMove(root_node->ChildVisits(), root_node->ChildSums(), legal_actions_,
+                                            opening_actions, options_.opening_min_visits,
+                                            options_.opening_max_drop, noise_gen_)
+            : -1;
+        if (wide >= 0) {
+            pixel_id = wide;
+        } else if (options_.temperature > 0.f && current_game_state.shot < options_.temperature_shots) {
             int const sampled = search_policy::SampleFinalMove(
                 root_node->ChildVisits(), root_node->ChildSums(), root_explore_visits_, legal_actions_,
                 options_.temperature, options_.temperature_max_drop, noise_gen_);
@@ -767,6 +799,10 @@ void Skip::ReportSearch(UctNode& root, float root_value, int action, int best_ac
             record.temperature = options_.temperature;
             record.temperature_shots = options_.temperature_shots;
             record.temperature_max_drop = options_.temperature_max_drop;
+            record.opening_shots = options_.opening_shots;
+            record.opening_explore_rate = options_.opening_explore_rate;
+            record.opening_min_visits = options_.opening_min_visits;
+            record.opening_max_drop = options_.opening_max_drop;
             recorder_->Write(std::move(record));
         }
 #else

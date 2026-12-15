@@ -77,6 +77,12 @@ class Skip
 
         torch::Tensor legal_mask_; // legal shots, {1, policy size} bool
         std::vector<int> legal_actions_; // the same shots as indices, for the search loop
+        std::vector<int> draw_actions_;  // the legal shots at draw speed
+
+        // Root forced exploration of the current search: its rate and the shots
+        // it picks from. Set before each search, read by every descent.
+        float explore_rate_;
+        std::vector<int> const* explore_actions_;
 
         int kShotPerEnd_;
 

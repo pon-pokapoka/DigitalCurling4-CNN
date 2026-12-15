@@ -267,6 +267,59 @@ inline int SampleFinalMove(Visits const& child_visits,
     return candidates[pick(gen)];
 }
 
+// Speed index of a policy action. Actions run angle-fastest, then speed, then
+// rotation (Id3d1d in utility.hpp).
+inline int ActionSpeed(int action)
+{
+    return (action / config::policy_width) % config::policy_weight;
+}
+
+// The fastest speed index that can stop in play (createFilter): every faster
+// shot is a takeout, legal at every angle, and on an empty sheet they all just
+// throw the stone through.
+constexpr int kMaxDrawSpeed = 10;
+
+// The legal actions at draw speed, in their order.
+inline std::vector<int> DrawSpeedActions(std::vector<int> const& legal_actions)
+{
+    std::vector<int> draws;
+    for (int a : legal_actions) {
+        if (ActionSpeed(a) <= kMaxDrawSpeed) draws.push_back(a);
+    }
+    return draws;
+}
+
+// Self-play exploration of the opening shots of an end: there nearly every
+// tested shot is within a few points of the best, so play any of them. Uniform
+// among `candidates` (FinalMove's legal moves, or a subset such as the draws)
+// with at least `min_visits` visits, forced ones included, whose mean value is
+// at most `max_value_drop` below FinalMove's choice. Returns -1 if
+// `min_visits` is not positive, nothing was searched, or no candidate qualifies.
+template <class Visits, class Sums>
+inline int SampleWideMove(Visits const& child_visits,
+                          Sums const& child_sums,
+                          std::vector<int> const& legal_actions,
+                          std::vector<int> const& candidates,
+                          int min_visits,
+                          float max_value_drop,
+                          std::mt19937& gen)
+{
+    if (min_visits <= 0) return -1;
+    int const best = FinalMove(child_visits, child_sums, legal_actions);
+    if (best < 0) return -1;
+    float const best_mean = float(child_sums[best]) / int(child_visits[best]);
+
+    std::vector<int> pool;
+    for (int a : candidates) {
+        int const visits = child_visits[a];
+        if (visits < min_visits) continue;
+        if (float(child_sums[a]) / visits < best_mean - max_value_drop) continue;
+        pool.push_back(a);
+    }
+    if (pool.empty()) return -1;
+    return pool[std::uniform_int_distribution<std::size_t>(0, pool.size() - 1)(gen)];
+}
+
 } // namespace digitalcurling::client::search_policy
 
 #endif // SEARCH_POLICY_HPP

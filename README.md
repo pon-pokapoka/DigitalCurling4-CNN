@@ -116,6 +116,10 @@ docker run --rm --gpus all \
 | `--temperature` | `DC_TEMPERATURE` | *Self-play build.* Sample the move with weight (own visits)^(1/temperature) instead of playing the best, among moves the search tested enough. | 0 (off) |
 | `--temperature-shots` | `DC_TEMPERATURE_SHOTS` | *Self-play build.* Sample only on the first this many shots of each end. | 4 |
 | `--temperature-max-drop` | `DC_TEMPERATURE_MAX_DROP` | *Self-play build.* Sample only among moves at most this much win probability below the best, so a sampled move is never clearly worse. | 0.03 |
+| `--opening-shots` | `DC_OPENING_SHOTS` | *Self-play build.* Explore the first this many shots of each end wide (the options below). | 0 (off) |
+| `--opening-explore-rate` | `DC_OPENING_EXPLORE_RATE` | *Self-play build.* On those shots, the share of root visits forced onto the least-visited candidate, in place of the usual 0.1 over all legal shots. The candidates are the legal shots, or only those at draw speed (index 0-10) while the sheet is empty, where faster shots just throw through. | 0 (off) |
+| `--opening-min-visits` | `DC_OPENING_MIN_VISITS` | *Self-play build.* Play those shots uniformly among the candidates with at least this many visits (forced ones included), in place of temperature sampling. | 0 (off) |
+| `--opening-max-drop` | `DC_OPENING_MAX_DROP` | *Self-play build.* And at most this much win probability below the best. | 0.03 |
 
 Options marked *Self-play build* or *Diagnostics build* exist only in a client built with that feature:
 `-DDIGITALCURLING_CLIENT_SELFPLAY=ON` and `-DDIGITALCURLING_CLIENT_DIAGNOSTICS=ON` (Docker: `--build-arg
@@ -142,10 +146,11 @@ filesystem, point it at a mounted volume. Each line holds:
 | `search_value` | The visit-weighted mean value of the root's shots. |
 | `actions` | Parallel arrays over the visited shots, most visited first: `action` (index into the policy grid), `visits`, `explore_visits`, `mean_value` and `prior`. |
 | `chosen_action`, `shot` | The shot played, as a policy index and as the `Shot` sent. |
-| `best_action` | The search's own choice. It differs from `chosen_action` when temperature sampling played another shot: the end's result then follows a deliberately different move. |
+| `best_action` | The search's own choice. It differs from `chosen_action` when temperature sampling or the wide opening played another shot: the end's result then follows a deliberately different move. |
 | `evaluations`, `time_ms` | Positions evaluated by the network, and the search time. |
 | `dirichlet` | `epsilon` and `alpha` of the root noise of this search; `epsilon` 0 means none. `prior` is always the network's, before the noise. |
 | `temperature` | `value`, `shots` and `max_drop` of move sampling; `value` 0 means none. |
+| `opening` | `shots`, `explore_rate`, `min_visits` and `max_drop` of the wide exploration of the opening shots; `shots` 0 means none. |
 
 Every value is the searching team's win probability. `visits` includes the forced exploration at the root,
 which spreads visits over all legal shots; `explore_visits` is that part, so use `visits - explore_visits`

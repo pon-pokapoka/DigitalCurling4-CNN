@@ -46,6 +46,10 @@ struct SearchRecord {
     float temperature = 0.f;         // move sampling (EngineOptions); 0: none
     int temperature_shots = 0;
     float temperature_max_drop = 0.f;
+    int opening_shots = 0;             // wide exploration of the opening shots (EngineOptions); 0: none
+    float opening_explore_rate = 0.f;
+    int opening_min_visits = 0;
+    float opening_max_drop = 0.f;
 };
 
 // The record as one JSON object. Per-shot statistics are parallel arrays

@@ -51,6 +51,8 @@ nlohmann::json ToJson(SearchRecord const& r)
         {"dirichlet", {{"epsilon", r.dirichlet_epsilon}, {"alpha", r.dirichlet_alpha}}},
         {"temperature", {{"value", r.temperature}, {"shots", r.temperature_shots},
                          {"max_drop", r.temperature_max_drop}}},
+        {"opening", {{"shots", r.opening_shots}, {"explore_rate", r.opening_explore_rate},
+                     {"min_visits", r.opening_min_visits}, {"max_drop", r.opening_max_drop}}},
     };
 }
 
