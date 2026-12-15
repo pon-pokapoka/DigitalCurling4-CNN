@@ -186,21 +186,33 @@ inline int FinalVisitThreshold(int max_child_visits, int total_visits)
     return std::max(1, std::min(threshold, max_child_visits));
 }
 
+// The most visits of any legal action and their total.
+struct VisitTotals {
+    int max_visits = 0;
+    int total_visits = 0;
+};
+
+template <class Visits>
+inline VisitTotals LegalVisitTotals(Visits const& child_visits, std::vector<int> const& legal_actions)
+{
+    VisitTotals totals;
+    for (int a : legal_actions) {
+        int const visits = child_visits[a];
+        totals.max_visits = std::max(totals.max_visits, visits);
+        totals.total_visits += visits;
+    }
+    return totals;
+}
+
 // The final move: the highest mean value among legal moves with at least
 // FinalVisitThreshold visits; ties go to the move
 // with more visits. Returns -1 if no legal move was visited.
 template <class Visits, class Sums>
 inline int FinalMove(Visits const& child_visits, Sums const& child_sums, std::vector<int> const& legal_actions)
 {
-    int max_visits = 0;
-    int total_visits = 0;
-    for (int a : legal_actions) {
-        int const visits = child_visits[a];
-        max_visits = std::max(max_visits, visits);
-        total_visits += visits;
-    }
-    if (max_visits == 0) return -1;
-    int const threshold = FinalVisitThreshold(max_visits, total_visits);
+    VisitTotals const totals = LegalVisitTotals(child_visits, legal_actions);
+    if (totals.max_visits == 0) return -1;
+    int const threshold = FinalVisitThreshold(totals.max_visits, totals.total_visits);
 
     int best = -1;
     float best_mean = 0.f;
@@ -238,14 +250,8 @@ inline int SampleFinalMove(Visits const& child_visits,
     int const best = FinalMove(child_visits, child_sums, legal_actions);
     if (best < 0 || !(temperature > 0.f)) return best;
 
-    int max_visits = 0;
-    int total_visits = 0;
-    for (int a : legal_actions) {
-        int const visits = child_visits[a];
-        max_visits = std::max(max_visits, visits);
-        total_visits += visits;
-    }
-    int const threshold = FinalVisitThreshold(max_visits, total_visits);
+    VisitTotals const totals = LegalVisitTotals(child_visits, legal_actions);
+    int const threshold = FinalVisitThreshold(totals.max_visits, totals.total_visits);
     float const best_mean = float(child_sums[best]) / int(child_visits[best]);
 
     std::vector<int> candidates;
