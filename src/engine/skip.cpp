@@ -276,7 +276,9 @@ float Skip::search(UctNode* current_node, int k)
 
     float result = current_node->GetValue();
 
-    if (!((current_node->GetGameState().shot == 0) && (current_node->GetParent()))) {        
+    if (!((current_node->GetGameState().shot == 0) && (current_node->GetParent()))) {
+        current_node->Expand();
+
         thread_local std::mt19937 gen(std::random_device{}());
         std::uniform_real_distribution<> dis(0.0, 1.0);
 
@@ -563,7 +565,10 @@ void Skip::AddEvaluatedChildren(std::vector<PendingChild>& pending, Evaluation c
         child.parent->CreateChild(child.indices);
         auto* node = child.parent->GetChild(child.indices);
         node->SetGameState(child.state);
-        node->SetEvaluatedResults(policy_data + i * policy_stride, evaluation.second[i]);
+        // search() never chooses from a child between ends (shot 0), so it
+        // doesn't need the policy.
+        float const* policy = child.state.shot == 0 ? nullptr : policy_data + i * policy_stride;
+        node->SetEvaluatedResults(policy, evaluation.second[i]);
         queue_evaluate_.push_back(node);
     }
     updateNodes();

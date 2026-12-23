@@ -247,4 +247,47 @@ TEST(UctNode, FilterOutlivesArgument) {
                 EXPECT_EQ(filter[r][v][c].item<int>() != 0, expected[r][v][c]) << r << "," << v << "," << c;
 }
 
+// Per-action arrays are allocated only for nodes that get children or child
+// statistics; leaves read as all zero without them.
+TEST(UctNode, LeavesHaveNoChildArrays) {
+    UctNode root;
+    EXPECT_FALSE(root.IsExpanded());
+
+    root.CreateChild({3, 0});
+    EXPECT_TRUE(root.IsExpanded());
+    UctNode* leaf = root.GetChild({3, 0});
+    ASSERT_NE(leaf, nullptr);
+    EXPECT_FALSE(leaf->IsExpanded());
+    EXPECT_EQ(leaf->GetChild({3, 0}), nullptr);
+    EXPECT_EQ(leaf->ChildVisits().size(), static_cast<size_t>(kActions));
+    EXPECT_EQ(leaf->GetChildVisitCount().sum().item<int64_t>(), 0);
+    EXPECT_FALSE(leaf->IsExpanded());
+
+    leaf->SetChildCountValue(2, 1, 0.5f, false);
+    EXPECT_TRUE(leaf->IsExpanded());
+    EXPECT_EQ(leaf->ChildVisits()[2].load(), 1);
+}
+
+TEST(UctNode, ConcurrentExpandSharesOneSetOfArrays) {
+    UctNode node;
+    constexpr int kThreads = 8;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&node] {
+            node.Expand();
+            node.SetChildCountValue(0, 1, 1.f, true);
+        });
+    }
+    for (auto& th : threads) th.join();
+    EXPECT_EQ(node.ChildVisits()[0].load(), kThreads);
+}
+
+TEST(UctNode, NullPolicyStoresValueOnly) {
+    UctNode node;
+    node.SetEvaluatedResults(nullptr, 0.25f);
+    EXPECT_TRUE(node.GetEvaluated());
+    EXPECT_FLOAT_EQ(node.GetValue(), 0.25f);
+    EXPECT_TRUE(node.GetPolicyValues().empty());
+}
+
 }  // namespace
